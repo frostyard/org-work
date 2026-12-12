@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-01",
+  "scope": "changelog",
+  "correction": "Escape every untrusted terminal diagnostic field, including Git paths, manifest stream names and directories, error messages and CLI catch output, as single inert lines using backslash and control-character escapes; keep JSON mode valid and release Markdown separate via a file.",
+  "evidence": "bketelsen/agentic-template, cross-review of head 7786430b82fb, blocking finding 1 (terminal diagnostic escaping)",
+  "promoted_to": "test/changelog.test.mjs"
+}

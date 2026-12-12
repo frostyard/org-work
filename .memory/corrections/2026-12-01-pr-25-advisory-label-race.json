@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-01",
+  "scope": "changelog",
+  "correction": "Limit advisory workflow execution on labeled and unlabeled events to the exact no-changelog label at the job level, preserve opened/synchronize/reopened and merge_group, and include the event action in concurrency so an unrelated label cannot start a runner or cancel a meaningful check.",
+  "evidence": "bketelsen/agentic-template#25, owner check: ready-for-human made the advisory workflow queue and core triage remove the label before the advisory finished",
+  "promoted_to": "test/changelog.test.mjs"
+}
