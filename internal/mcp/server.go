@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -63,10 +64,33 @@ type patch struct {
 	SHA string `json:"sha"`
 }
 
+// Omission is the legacy contract. Explicit null, zero or a malformed ID
+// must never silently turn an attempt-bound write into a legacy verdict.
+type reviewAttempt int64
+
+func (a *reviewAttempt) UnmarshalJSON(data []byte) error {
+	var id int64
+	if err := json.Unmarshal(data, &id); err != nil || id <= 0 {
+		return errors.New("positive review attempt required")
+	}
+	*a = reviewAttempt(id)
+	return nil
+}
+
 type review struct {
 	patch
-	Passed bool   `json:"passed"`
-	Notes  string `json:"notes"`
+	Passed  bool          `json:"passed"`
+	Notes   string        `json:"notes"`
+	Attempt reviewAttempt `json:"attempt,omitempty"`
+}
+
+type blockedReview struct {
+	patch
+	Attempt   int64  `json:"attempt"`
+	Reason    string `json:"reason"`
+	Missing   string `json:"missing"`
+	Completed string `json:"completed"`
+	Requires  string `json:"requires"`
 }
 
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -173,6 +197,15 @@ func newServer(s *ledger.Store, role, actor, provider, model string, roster map[
 	add(srv, "board", "Read a consistent snapshot of plans, steps and limits.", func(ctx context.Context, _ noArgs) (ledger.Board, error) {
 		return s.Board(ctx)
 	})
+	if role == "orchestrator" || role == "coder" || role == "reviewer" {
+		add(srv, "step_context", "Read the approved scope, exact board step, gates and open review attempt in one snapshot.", func(ctx context.Context, a target) (ledger.StepContext, error) {
+			c, err := s.StepContext(ctx, a.Plan, a.Key)
+			if role != "orchestrator" {
+				c.Reservations = slices.DeleteFunc(c.Reservations, func(r ledger.Reservation) bool { return r.Actor != actor })
+			}
+			return c, err
+		})
+	}
 	switch role {
 	case "owner":
 		add(srv, "propose", "Propose a plan for human acceptance.", func(ctx context.Context, a proposal) (int64, error) {
@@ -199,8 +232,14 @@ func newServer(s *ledger.Store, role, actor, provider, model string, roster map[
 			return "Recorded", s.SubmitWithIdentity(ctx, a.Plan, a.Key, actor, provider, model, a.SHA)
 		})
 	case "reviewer":
-		add(srv, "review", "Record an independent review of the exact submitted commit.", func(ctx context.Context, a review) (string, error) {
+		add(srv, "review", "Record an independent verdict on the exact commit. Supply the attempt from step_context at handoff.", func(ctx context.Context, a review) (string, error) {
+			if a.Attempt != 0 {
+				return "Recorded", s.ReviewAt(ctx, a.Plan, a.Key, actor, provider, a.SHA, int64(a.Attempt), a.Passed, a.Notes)
+			}
 			return "Recorded", s.Review(ctx, a.Plan, a.Key, actor, provider, a.SHA, a.Passed, a.Notes)
+		})
+		add(srv, "review_blocked", "Close this exact attempt without a verdict. Describe the obstacle, missing evidence, completed checks and unblock condition.", func(ctx context.Context, a blockedReview) (string, error) {
+			return "Recorded", s.ReviewBlocked(ctx, a.Plan, a.Key, actor, provider, a.SHA, a.Attempt, a.Reason, a.Missing, a.Completed, a.Requires)
 		})
 	case "coordinator":
 		c := coordinator.New()

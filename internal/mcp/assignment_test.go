@@ -51,13 +51,13 @@ func TestManagedAssignmentStdio(t *testing.T) {
 	}
 	const model = "A/family/model"
 	openCoder := func(actor, provider, model string) *sdk.ClientSession {
-		return connectConfigured(t, ctx, db, "coder", actor, provider, &launchConfig{Model: model}, "board", "claim", "submit_patch")
+		return connectConfigured(t, ctx, db, "coder", actor, provider, &launchConfig{Model: model}, "board", "claim", "step_context", "submit_patch")
 	}
 	item := target{id, "work"}
 	coder := openCoder("alice", "A", model)
 	rejected(t, ctx, coder, "claim", item) // no selection yet
 	roster := map[string]string{"alice": model, "bob": "B/model"}
-	router := connectConfigured(t, ctx, db, "orchestrator", "router", "", &launchConfig{Roster: roster}, "assign_implementer", "board")
+	router := connectConfigured(t, ctx, db, "orchestrator", "router", "", &launchConfig{Roster: roster}, "assign_implementer", "board", "step_context")
 	args := map[string]any{"plan": id, "key": "work", "implementer": "alice", "reason": "selected for this step"}
 	for _, tool := range []string{"propose", "accept", "approve", "claim", "submit_patch", "review"} {
 		rejected(t, ctx, router, tool, item)
@@ -83,7 +83,7 @@ func TestManagedAssignmentStdio(t *testing.T) {
 	}
 	bob := openCoder("bob", "B", "B/model")
 	wrongModel := openCoder("alice", "A", "A/different")
-	legacy := connect(t, ctx, db, "coder", "alice", "A", "board", "claim", "submit_patch")
+	legacy := connect(t, ctx, db, "coder", "alice", "A", "board", "claim", "step_context", "submit_patch")
 	wrong := []*sdk.ClientSession{bob, wrongModel, legacy}
 	for _, session := range wrong {
 		rejected(t, ctx, session, "claim", item)
@@ -103,11 +103,11 @@ func TestManagedAssignmentStdio(t *testing.T) {
 	rejected(t, ctx, coder, "submit_patch", map[string]any{"plan": id, "key": "work", "sha": sha, "model": model})
 	call(t, ctx, coder, "submit_patch", p)
 
-	rev := review{p, true, "reviewed"}
-	sameProvider := connect(t, ctx, db, "reviewer", "independent", "A", "board", "review")
+	rev := review{patch: p, Passed: true, Notes: "reviewed"}
+	sameProvider := connect(t, ctx, db, "reviewer", "independent", "A", "board", "review", "review_blocked", "step_context")
 	rejected(t, ctx, sameProvider, "review", rev)
-	sameActor := connect(t, ctx, db, "reviewer", "alice", "B", "board", "review")
+	sameActor := connect(t, ctx, db, "reviewer", "alice", "B", "board", "review", "review_blocked", "step_context")
 	rejected(t, ctx, sameActor, "review", rev)
-	independent := connect(t, ctx, db, "reviewer", "independent", "B", "board", "review")
+	independent := connect(t, ctx, db, "reviewer", "independent", "B", "board", "review", "review_blocked", "step_context")
 	call(t, ctx, independent, "review", rev)
 }

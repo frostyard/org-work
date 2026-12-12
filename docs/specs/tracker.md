@@ -61,6 +61,21 @@ the manifest is inline, not a filename. For example:
 6. Manual verification requires a queued manual step, completed dependencies and nonblank evidence, not a capacity slot. It goes directly to `done`. Completing the last step completes its plan in the same transaction.
 7. State transitions and assignment changes commit with their event. Limits, assignment policy, derived completion and idempotent retries do not add plan events. Repeated `ci-wake` reads neither acknowledge work nor call GitHub.
 
+## Review receipts
+
+The [reviewer tools](workers.md#scoped-reads-and-review-attempts) check the exact submitted head, operator approval, coder claim and independent reviewer identity under the write lock. An opening is the latest `submitted` or review-phase `unpaused` event for this **plan and step**. Its integer ID is the attempt, not the plan watermark or the review receipt ID.
+
+- A verdict retains the existing event contract: `action` is `reviewed` (pass) or `coding` (reject), `actor` is the reviewer, `evidence` is JSON text `[provider,sha,notes]`. Its attempt is the immediately preceding event ID **filtered by plan and step**, not necessarily `id-1`.
+- A block has `action: "review-blocked"`, `actor` equal to the reviewer and `evidence` equal to JSON text in this form:
+
+```json
+{"provider":"other","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempt":42,"reason":"scanner unavailable","missing":"scan result","completed":"unit tests passed","requires":"install pinned scanner"}
+```
+
+A block ends only that attempt. It records **no verdict**, changes no board row, consumes the same active and branch capacity as review and does not authorize a PR. A board row or review hint alone is therefore not an open attempt. Read `step_context` before dispatch. With an explicit attempt, a byte-equivalent repeat of the same outcome from the same actor/provider while its receipt is still current is a no-op. Without an attempt a duplicate verdict is rejected. See [ADR-0009](../adr/0009-review-attempts.md). Stale heads, superseded outcomes, other identities and conflicts fail. A same-SHA submission does not reopen an attempt.
+
+For an eligible managed, non-integrated step, the operator may `pause` with the **block event ID**, phase `review` and exact head. After resolving the issue, `unpause` with the **pause event ID** opens a distinct attempt without losing evidence. Existing restrictions on paused, unmanaged and integrated work are unchanged. A different submitted head starts fresh review. SQLite triggers fence old verdict writers on blocked heads, including after unpause. Do not downgrade a writer to resolve a blocked receipt.
+
 ## Step pauses
 
 A pause suspends a step **in its current phase**, without retiring the worker

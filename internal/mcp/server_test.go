@@ -170,7 +170,7 @@ func TestStdioContract(t *testing.T) {
 	rejected(t, ctx, coord, "reconcile_step", target{id, "absent"})
 
 	openCoder := func() *sdk.ClientSession {
-		return connect(t, ctx, db, "coder", "alice", "A", "board", "claim", "submit_patch")
+		return connect(t, ctx, db, "coder", "alice", "A", "board", "claim", "step_context", "submit_patch")
 	}
 	coder := openCoder()
 	for _, args := range []any{
@@ -202,14 +202,14 @@ func TestStdioContract(t *testing.T) {
 	if got := call(t, ctx, coder, "submit_patch", p); got != "Recorded" {
 		t.Fatalf("submit_patch text = %q", got)
 	}
-	reviewer := connect(t, ctx, db, "reviewer", "bob", "B", "board", "review")
+	reviewer := connect(t, ctx, db, "reviewer", "bob", "B", "board", "review", "review_blocked", "step_context")
 	for _, args := range []any{
 		map[string]any{"plan": id, "key": "work", "sha": sha, "notes": "ok"},
-		map[string]any{"plan": id, "key": "work", "sha": sha, "notes": "ok", "passed": "true"}, review{p, true, "\t"},
+		map[string]any{"plan": id, "key": "work", "sha": sha, "notes": "ok", "passed": "true"}, review{patch: p, Passed: true, Notes: "\t"},
 	} {
 		rejected(t, ctx, reviewer, "review", args)
 	}
-	if got := call(t, ctx, reviewer, "review", review{p, true, "looks good"}); got != "Recorded" {
+	if got := call(t, ctx, reviewer, "review", review{patch: p, Passed: true, Notes: "looks good"}); got != "Recorded" {
 		t.Fatalf("review text = %q", got)
 	}
 	var due []ledger.Step
