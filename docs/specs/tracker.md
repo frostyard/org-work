@@ -20,6 +20,9 @@ positive integer. `SHA` is exactly 40 lowercase hexadecimal characters.
 | `observe PLAN KEY pr\|green\|merged SHA EVIDENCE` | Same; non-integrated steps only |
 | `require-assignments` | Same; see [worker policy](workers.md) |
 | `recover PLAN KEY EXPECTED_EVENT ACTION REASON [TARGET]` | Same; [operator only](#claim-recovery) |
+| `hold-assignment PLAN KEY EVENT REASON` | Same; [operator only](#queue-holds) |
+| `hold-ci PLAN KEY EVENT SHA PR REASON [FIX_PLAN FIX_KEY]` | Same; [operator only](#queue-holds) |
+| `resume-held PLAN KEY EVENT REASON` | Same; [operator only](#queue-holds) |
 | `board` | `{plans,steps,limits}`; arrays ordered by ID and by `(plan,key)` respectively |
 | `history PLAN` | Event array in increasing event ID order |
 | `ci-wake` | `{wakeAgent,steps}`; every `ci` row in board order, full fields, independent of integration; `false` and `[]` if empty |
@@ -49,12 +52,44 @@ the manifest is inline, not a filename. For example:
 ## Rules
 
 1. Plans move `proposed → accepted → approved → completed`. No steps exist before approval. Every selected ID must be in the required source state. A duplicate ID, bad manifest or wrong state must leave the entire operation's rows and events unchanged. No wildcard or reapproval is available.
-2. `board` reads one snapshot. Each step carries `plan,key,repo,brief,done,deps,kind,state,coder,provider,sha,pr,integration,blockers`. `deps` and `blockers` are arrays; absent integration is `null`; absent [assignment](workers.md) and [recovery](#claim-recovery) are omitted. Coder, provider, SHA and PR start null.
-3. Queued rows list `Waiting for KEY` in dependency order for unmet prerequisites. For queued code append, in order, `Human review queue full` at the `ready-for-human` cap, `Active work limit` at the combined `coding/review/reviewed/ci` cap, then `Repository branch limit` at the active plus human-ready cap for that repo. Count across plans. Held rows project as `parked` with a hold blocker. Other states have no blockers. Actor availability is checked separately at selection and claim.
-4. A claim starts eligible code in `coding`. A new head submitted by the bound coder on unfinished work moves it to `review`, retaining any PR. The same head is a no-op except after rejection, when it must fail. Independent review of that exact SHA with nonblank notes moves to `reviewed` on pass or back to `coding` on rejection.
+2. `board` reads one snapshot. Each step carries `plan,key,repo,brief,done,deps,kind,state,coder,provider,sha,pr,integration,blockers`. `deps` and `blockers` are arrays; absent integration is `null`; absent [assignment](workers.md), [recovery](#claim-recovery) and [hold](#queue-holds) are omitted. Coder, provider, SHA and PR start null.
+3. Queued rows list `Waiting for KEY` in dependency order for unmet prerequisites. For queued code append, in order, `Human review queue full` at the `ready-for-human` cap, `Active work limit` at the combined `coding/review/reviewed/ci/ci-rework` cap, then `Repository branch limit` at the combined active, `ready-for-human` and `ci-held` cap for that repo. Count across plans. `parked`, `assignment-held` and `ci-held` have nonempty blockers. Other nonqueued states have no blockers. Actor availability is checked separately at selection and claim.
+4. A claim starts eligible code in `coding`. A new head submitted by the bound coder on unheld, unfinished work moves it to `review`, retaining any PR. The same head is a no-op except after rejection or in `ci-rework`, when it must fail. Independent review of that exact SHA with nonblank notes moves to `reviewed` on pass or back to `coding` on rejection.
 5. Observations require nonblank evidence and the current submitted SHA, not a merge commit. `pr` binds `https://github.com/OWNER/REPO/pull/N` in the assigned repo (case-insensitive match, positive decimal N, no leading zero) and moves `reviewed → ci`. Rebinding requires the identical URL. `green` moves `ci → ready-for-human`; only `merged` moves that state to `done`. Integrated observations require the [coordinator](coordinator.md).
 6. Manual verification requires a queued manual step, completed dependencies and nonblank evidence, not a capacity slot. It goes directly to `done`. Completing the last step completes its plan in the same transaction.
 7. State transitions and assignment changes commit with their event. Limits, assignment policy, derived completion and idempotent retries do not add plan events. Repeated `ci-wake` reads neither acknowledge work nor call GitHub.
+
+## Queue holds
+
+Only the operator CLI may suspend or resume an approved code step. First
+[verify the stopped task](../assignment-rollout.md#suspend-or-resume-queue-work).
+These commands do not stop a worker, change the approved scope, retire an
+actor or alter a [claim recovery](#claim-recovery) park or safety hold.
+
+Use the latest positive event `id` for this **step** (`history PLAN` filtered
+by `step == KEY`) as `EVENT`, and give a nonblank `REASON`. Check the event
+and source state under the write lock. On success record one step event with
+actor `operator` and action exactly the command name. A stale event or binding
+must leave the step and history unchanged. Reread both views after an uncertain
+result; never advance the expected ID automatically.
+
+| Command and source | Board result | Capacity and evidence |
+| --- | --- | --- |
+| `hold-assignment` on `queued` with an assignment, before claim | `assignment-held` | Preserve the selection but suspend dispatch and claim. No active slot, branch slot or worker reservation. |
+| `hold-ci` on `ci` with the exact submitted `SHA` and bound `PR` URL | `ci-held` | Preserve coder, assignment, review evidence, SHA and PR. Free the active slot but keep counting the repository branch. |
+| `resume-held` on `assignment-held` | `queued` | Clear the hold, keep the original assignment and recheck normal gates before claim. |
+| `resume-held` on `ci-held` | `ci-rework` | Count active work and the existing branch. The bound coder is busy and must submit a different head. |
+
+`Step.Hold` is an optional `*Hold` serialized as `hold` with `reason` (string)
+and, if supplied together, `fix_plan` (integer) and `fix_key` (string). Omit
+empty fix fields. The optional fix reference identifies separate remediation;
+it neither authorizes that work nor changes the dependency graph. Neither hold
+expires, completes work, satisfies dependencies or resumes when a fix lands.
+
+Keep `hold` on `ci-rework` until the new submission. Neither `ci-held` nor
+`ci-rework` is a `ci-wake` target or accepts green evidence for the old head.
+The new submission returns to `review` with the same PR. Require independent
+review, PR observation and CI for the new head, then human merge as usual.
 
 ## Claim recovery
 

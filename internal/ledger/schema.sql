@@ -104,3 +104,43 @@ WHEN NEW.action IN ('claimed','submitted')
                  WHERE plan=NEW.plan AND key=NEW.step AND actor=NEW.actor
                    AND coder=NEW.actor AND steps.provider=recovery_bindings.provider)
 BEGIN SELECT RAISE(ABORT,'actor blocked by operator recovery'); END;
+
+-- A queue wait never rewrites the underlying queued/ci step or its selection.
+-- Old writers do not know about the projection. Fence even ci-rework: only
+-- the new submit path removes its fence inside the same write transaction.
+CREATE TABLE IF NOT EXISTS queue_waits (
+  plan INTEGER NOT NULL,
+  key TEXT NOT NULL,
+  phase TEXT NOT NULL CHECK(phase IN ('assignment-held','ci-held','ci-rework')),
+  details TEXT NOT NULL CHECK(json_valid(details)),
+  PRIMARY KEY(plan,key),
+  FOREIGN KEY(plan,key) REFERENCES steps(plan,key)
+);
+CREATE TRIGGER IF NOT EXISTS wait_step BEFORE UPDATE ON steps
+WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=OLD.plan AND key=OLD.key)
+BEGIN SELECT RAISE(ABORT,'step blocked by operator wait'); END;
+CREATE TRIGGER IF NOT EXISTS wait_step_insert BEFORE INSERT ON steps
+WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=NEW.plan AND key=NEW.key)
+BEGIN SELECT RAISE(ABORT,'step replacement blocked by operator wait'); END;
+CREATE TRIGGER IF NOT EXISTS wait_step_delete BEFORE DELETE ON steps
+WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=OLD.plan AND key=OLD.key)
+BEGIN SELECT RAISE(ABORT,'step deletion blocked by operator wait'); END;
+CREATE TRIGGER IF NOT EXISTS wait_assign BEFORE INSERT ON assignments
+WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=NEW.plan AND key=NEW.key)
+BEGIN SELECT RAISE(ABORT,'assignment blocked by operator wait'); END;
+CREATE TRIGGER IF NOT EXISTS wait_replace BEFORE UPDATE ON assignments
+WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=OLD.plan AND key=OLD.key)
+BEGIN SELECT RAISE(ABORT,'replacement blocked by operator wait'); END;
+CREATE TRIGGER IF NOT EXISTS wait_unassign BEFORE DELETE ON assignments
+WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=OLD.plan AND key=OLD.key)
+BEGIN SELECT RAISE(ABORT,'unassignment blocked by operator wait'); END;
+CREATE TRIGGER IF NOT EXISTS wait_event BEFORE INSERT ON events
+WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=NEW.plan AND key=NEW.step)
+ AND NOT (NEW.actor='operator' AND NEW.action IN ('hold-assignment','hold-ci','resume-held'))
+BEGIN SELECT RAISE(ABORT,'event blocked by operator wait'); END;
+-- An older broker sees ci, not a busy coder, when claiming another step.
+CREATE TRIGGER IF NOT EXISTS wait_busy BEFORE UPDATE ON steps
+WHEN OLD.state='queued' AND NEW.state='coding' AND EXISTS (
+  SELECT 1 FROM queue_waits JOIN steps USING(plan,key)
+  WHERE phase='ci-rework' AND coder=NEW.coder)
+BEGIN SELECT RAISE(ABORT,'coder busy with CI rework'); END;

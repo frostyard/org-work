@@ -62,6 +62,12 @@ func planStatus(state string) badge {
 
 func stepStatus(st stepView) badge {
 	switch st.State {
+	case "assignment-held":
+		return badge{"blocked", "Ⅱ", "Assignment held"}
+	case "ci-held":
+		return badge{"blocked", "Ⅱ", "CI held"}
+	case "ci-rework":
+		return badge{"active", "▶", "CI rework · Awaiting new submission"}
 	case "parked":
 		if st.Recovery != nil && st.Recovery.Action == "safety-hold" {
 			return badge{"blocked", "⊘", "Safety hold"}
@@ -109,7 +115,7 @@ func project(s ledger.DashboardSnapshot) boardView {
 	busy := make(map[string]bool)
 	for _, st := range s.Board.Steps {
 		byPlan[st.Plan] = append(byPlan[st.Plan], st)
-		if st.State == "coding" && st.Coder != nil {
+		if (st.State == "coding" || st.State == "ci-rework") && st.Coder != nil {
 			busy[*st.Coder] = true
 		}
 	}
@@ -132,6 +138,9 @@ func project(s ledger.DashboardSnapshot) boardView {
 				sv.Dependencies = append(sv.Dependencies, dependency{Key: k, Exists: exists, Done: state == "done"})
 			}
 			for _, reason := range st.Blockers {
+				if st.Hold != nil && reason == "Held by operator: "+st.Hold.Reason {
+					continue // Already displayed with the hold evidence.
+				}
 				if !strings.HasPrefix(reason, "Waiting for ") {
 					sv.OtherBlockers = append(sv.OtherBlockers, reason)
 				}
@@ -170,6 +179,7 @@ func describe(e ledger.Event) activityView {
 		"proposed": "Plan proposed", "accepted": "Plan accepted", "approved": "Plan approved",
 		"assigned": "Worker selected", "reassigned": "Worker selection changed", "claimed": "Work claimed",
 		"parked": "Step parked", "safety-held": "Safety hold applied",
+		"hold-assignment": "Assignment suspended", "hold-ci": "CI hold applied", "resume-held": "Held step resumed",
 		"released": "Step released to queue", "reassignment-requested": "Reassignment requested",
 		"submitted": "Patch submitted", "coding": "Changes requested", "reviewed": "Independent review passed",
 		"verified": "Manual step verified", "pr": "Pull request recorded", "green": "Checks passed", "merged": "Merge recorded",
@@ -189,6 +199,23 @@ func describe(e ledger.Event) activityView {
 		var worker ledger.Assignment
 		if json.Unmarshal([]byte(e.Evidence), &worker) == nil && worker.Actor != "" {
 			a.EvidenceLines = []string{worker.Actor + " · " + worker.Model, worker.Reason}
+			return a
+		}
+	case "hold-assignment", "hold-ci", "resume-held":
+		var hold struct {
+			ledger.Hold
+			Assignment ledger.Assignment `json:"assignment"`
+			SHA        string            `json:"sha"`
+			PR         string            `json:"pr"`
+		}
+		if json.Unmarshal([]byte(e.Evidence), &hold) == nil && hold.Reason != "" && hold.Assignment.Actor != "" {
+			a.EvidenceLines = []string{hold.Assignment.Actor + " · " + hold.Assignment.Model, hold.Reason}
+			if hold.FixPlan != 0 {
+				a.EvidenceLines = append(a.EvidenceLines, fmt.Sprintf("Upstream fix: Plan %d / %s", hold.FixPlan, hold.FixKey))
+			}
+			if hold.PR != "" {
+				a.EvidenceLines = append(a.EvidenceLines, hold.SHA, hold.PR)
+			}
 			return a
 		}
 	case "parked", "safety-held", "released", "reassignment-requested":

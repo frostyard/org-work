@@ -35,6 +35,12 @@ type Recovery struct {
 	Retired   []string   `json:"retired"`
 }
 
+type Hold struct {
+	Reason  string `json:"reason"`
+	FixPlan int64  `json:"fix_plan,omitempty"`
+	FixKey  string `json:"fix_key,omitempty"`
+}
+
 type Step struct {
 	Plan        int64        `json:"plan"`
 	Key         string       `json:"key"`
@@ -52,6 +58,7 @@ type Step struct {
 	Blockers    []string     `json:"blockers"`
 	Assignment  *Assignment  `json:"assignment,omitempty"`
 	Recovery    *Recovery    `json:"recovery,omitempty"`
+	Hold        *Hold        `json:"hold,omitempty"`
 }
 type Limits struct {
 	ID       int `json:"id"`

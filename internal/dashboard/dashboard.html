@@ -71,6 +71,18 @@
             <div class="step-head"><div><h4>{{.Key}}</h4><p class="repo">{{.Repo}} <span aria-hidden="true">·</span> {{if eq .Kind "manual"}}Manual step{{else}}Code step{{end}}</p></div>{{template "badge" .Status}}</div>
             <p class="brief">{{.Brief}}</p>
             {{if eq .State "parked"}}<p class="blockers">Dispatch disabled · No active work slot used{{if and .Recovery (eq .Recovery.Action "safety-hold")}} · Cannot be released or reassigned{{end}}</p>{{end}}
+            {{with .Hold}}
+            {{if eq $step.State "assignment-held"}}<p class="blockers">Dispatch disabled · No worker reserved</p>{{else if eq $step.State "ci-held"}}<p class="blockers">No active work slot used · Repository branch retained</p>{{end}}
+            <dl class="fields">
+              {{with $step.Assignment}}
+              <div><dt>{{if eq $step.State "ci-rework"}}Worker{{else}}Previous assignment{{end}}</dt><dd>{{.Actor}} · <code>{{.Model}}</code> — {{.Reason}}</dd></div>
+              {{end}}
+              <div><dt>Hold reason</dt><dd>{{.Reason}}</dd></div>
+              {{if .FixPlan}}<div><dt>Upstream fix</dt><dd><a href="#{{stepID .FixPlan .FixKey}}">Plan {{.FixPlan}} / {{.FixKey}}</a></dd></div>{{end}}
+              {{with $step.PR}}<div><dt>Pull request</dt><dd>{{template "reference" .}}</dd></div>{{end}}
+              {{with $step.SHA}}<div><dt>Held commit</dt><dd><code>{{.}}</code></dd></div>{{end}}
+            </dl>
+            {{end}}
             {{with .Recovery}}
             <dl class="fields">
               <div><dt>Previous worker</dt><dd>{{.Previous.Actor}} · <code>{{.Previous.Model}}</code></dd></div>
@@ -95,9 +107,11 @@
               <dl class="fields">
                 <div><dt>Completion criteria</dt><dd>{{.Done}}</dd></div>
                 <div><dt>Selected worker</dt><dd>{{if .Assignment}}{{with .Assignment}}<strong>{{.Actor}}</strong> · {{.Provider}}<br>Model: <code>{{.Model}}</code><br>Selected by {{.AssignedBy}} — {{.Reason}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if .Coder}}Not recorded for this claim{{else if or (eq .State "queued") (eq .State "parked")}}No worker selected{{else}}Not recorded{{end}}</dd></div>
-                <div><dt>Actual claimant</dt><dd>{{if .Coder}}<strong>{{.Coder}}</strong> {{with .Provider}}· {{.}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if eq .State "parked"}}No active claim{{else if eq .State "queued"}}Not claimed yet{{else}}Unknown · not recorded{{end}}</dd></div>
+                <div><dt>Actual claimant</dt><dd>{{if .Coder}}<strong>{{.Coder}}</strong> {{with .Provider}}· {{.}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if eq .State "parked"}}No active claim{{else if or (eq .State "queued") (eq .State "assignment-held")}}Not claimed yet{{else}}Unknown · not recorded{{end}}</dd></div>
+                {{if not .Hold}}
                 {{with .SHA}}<div><dt>Submitted commit</dt><dd><code>{{.}}</code></dd></div>{{end}}
                 {{with .PR}}<div><dt>Pull request</dt><dd>{{template "reference" .}}</dd></div>{{end}}
+                {{end}}
               </dl>
             </details>
           </li>

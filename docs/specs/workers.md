@@ -2,7 +2,8 @@
 
 This contract covers direct stdio launches and the optional socket relay. The
 operator CLI is separate from the MCP role named `owner`. No MCP role,
-including `owner` or `orchestrator`, exposes [claim recovery](tracker.md#claim-recovery).
+including `owner` or `orchestrator`, exposes [claim recovery](tracker.md#claim-recovery)
+or [queue holds and resumption](tracker.md#queue-holds).
 
 ## Interface
 
@@ -36,6 +37,7 @@ has the step's stored fields with `deps` as JSON **text** and no `assignment`,
 4. A matching coder can resume a still-bound unfinished claim without a second claim event or new capacity. Earlier unselected claims remain bound to actor and provider without retroactive model checks. Review requires a different actor **and** provider under case-insensitive comparison. The host must use canonical names; the tracker does not resolve aliases.
 5. On [operator recovery](tracker.md#claim-recovery), the previous assignment becomes historical. A `parked` step rejects selection and claim. `release` and `reassign` require a fresh `assign_implementer` before a new claim, even when assignment policy is otherwise optional. Recheck the normal gates at both operations.
 6. Never select a `recovery.retired` actor for the same step. If `recovery.preferred` is present, select only that roster member. `replace:true` overrides neither restriction. A retired actor cannot reclaim or submit, even after a later recovery or restart. If no eligible actor remains, report the blocker; do not substitute an identity.
+7. A queue hold suspends work without retiring the selected actor. Skip `assignment-held` and `ci-held` on dispatch; neither a restart nor `replace:true` releases a hold. An `assignment-held` selection does not reserve its worker. On return to `queued`, reuse that selection subject to normal gates. In `ci-rework` the original coder is busy and must submit a different head for fresh review.
 
 ## Broker rules
 

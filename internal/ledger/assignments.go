@@ -31,10 +31,20 @@ func eligibleCoder(ctx context.Context, tx *sql.Tx, st Step, actor string) error
 			return err
 		}
 	}
+	return checkCapacity(ctx, tx, st, actor)
+}
+
+func checkCapacity(ctx context.Context, tx *sql.Tx, st Step, actor string) error {
 	g, err := readGates(ctx, tx)
 	if err != nil {
 		return err
 	}
+	// Apply the same start gates on resume, without double-counting the
+	// branch already charged to a held PR. Only mutate this local snapshot.
+	if st.State == "ci-held" {
+		g.branches[st.Repo]--
+	}
+	st.State = "queued"
 	if reasons := g.blockers(st); len(reasons) > 0 {
 		return errors.New(strings.Join(reasons, "; "))
 	}

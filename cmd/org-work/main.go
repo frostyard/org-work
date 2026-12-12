@@ -25,6 +25,12 @@ const recoverUsage = `recover PLAN KEY EXPECTED_EVENT ACTION REASON [TARGET]
       ACTION: park, safety-hold, release, or reassign. Only reassign takes an implementer-* TARGET.
       Safety holds cannot be released or reassigned. Returning to queue does not select or claim.`
 
+const queueHoldUsage = `hold-assignment PLAN KEY EVENT REASON
+  hold-ci PLAN KEY EVENT SHA PR REASON [FIX_PLAN FIX_KEY]
+  resume-held PLAN KEY EVENT REASON
+      Operator only. Verify the task has stopped on the host before holding it.
+      Use the latest event ID for KEY from history PLAN. CI rework requires a new head.`
+
 const usage = `Usage: org-work [--db PATH] COMMAND [ARGS]
 
   propose TITLE EVIDENCE
@@ -33,6 +39,7 @@ const usage = `Usage: org-work [--db PATH] COMMAND [ARGS]
   board                                history PLAN
   limits ACTIVE BRANCHES HUMAN         verify-manual PLAN KEY EVIDENCE
   ` + recoverUsage + `
+  ` + queueHoldUsage + `
   observe PLAN KEY pr|green|merged SHA EVIDENCE
   ci-wake                              require-assignments
   dashboard [--addr HOST:PORT]         (default 0.0.0.0:8080; read-only)
@@ -235,6 +242,41 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			n[i] = v
 		}
 		err = s.SetLimits(ctx, n[0], n[1], n[2])
+	case "hold-assignment", "hold-ci", "resume-held":
+		if cmd == "hold-ci" {
+			if len(args) != 6 && len(args) != 8 {
+				return errors.New(queueHoldUsage)
+			}
+		} else if len(args) != 4 {
+			return errors.New(queueHoldUsage)
+		}
+		for _, arg := range args {
+			if strings.TrimSpace(arg) == "" {
+				return errors.New(queueHoldUsage)
+			}
+		}
+		p, e := positive(args[0])
+		if e != nil {
+			return e
+		}
+		event, e := positive(args[2])
+		if e != nil {
+			return e
+		}
+		var sha, pr, fixKey string
+		var fixPlan int64
+		reason := args[3]
+		if cmd == "hold-ci" {
+			sha, pr, reason = args[3], args[4], args[5]
+			if len(args) == 8 {
+				fixPlan, e = positive(args[6])
+				if e != nil {
+					return e
+				}
+				fixKey = args[7]
+			}
+		}
+		err = s.QueueHold(ctx, p, args[1], event, cmd, reason, sha, pr, fixPlan, fixKey)
 	case "recover":
 		if len(args) < 5 || len(args) > 6 {
 			return errors.New(recoverUsage)

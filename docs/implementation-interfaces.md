@@ -20,6 +20,7 @@ the module root.
 ## Boundaries to preserve
 
 - Single-plan acceptance and approval use the batch machinery with a single member. Keep validation of immutable input outside the write lock and mutable checks inside it.
+- `Store.QueueHold` is [operator-only](specs/tracker.md#queue-holds). Pass the exact CLI action (`hold-assignment`, `hold-ci` or `resume-held`), the latest positive step event ID and a reason. Leave unused fields empty or zero. Only `hold-ci` takes the current SHA, PR and optional fix pair.
 - `Store.Observe` with no expected snapshot accepts only operator attestations on non-integrated steps. A coordinator supplies the original integrated snapshot for a transactional comparison. Never perform GitHub I/O while holding a ledger transaction. All three observations use the reviewed **head** SHA; the merge SHA belongs in evidence.
 - The claim result is not a board row. `ci-wake` selects every CI row; `due_work()` selects integrated delivery work. Neither query is a Pine hint or a claim.
 - Tests replace the GitHub HTTP transport or simulate host APIs. Neither a passing fixture nor a checked-in example implies a deployed service.

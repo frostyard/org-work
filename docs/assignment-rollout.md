@@ -26,8 +26,51 @@ after the global `--db DB` option. It exposes only `board` and
 
 1. Pause dispatch, drain old clients and stop writers, including long-lived MCP and broker sessions. Take a consistent SQLite backup, including committed changes in the write-ahead log. Test restoration and migration on a private disposable copy first.
 2. Upgrade writers, readers and dispatch consumers together. A recovery-aware writer initializes the additional schema when opening the ledger. Reading an existing file does not migrate it. Migration alone must not retire existing claims, invent assignments or enable mandatory assignment policy.
-3. Compare board and history before resuming. Check that all consumers recognize `parked` and enforce retired actors and required successors. **Do not downgrade in place.** Older clients can mistake the stored `queued` row for runnable work or ignore recovery restrictions.
+3. Compare board and history before resuming. Check that all consumers recognize `parked`, `assignment-held`, `ci-held` and `ci-rework` and enforce retired actors and required successors. **Do not downgrade in place.** Older clients may dispatch a suspended assignment, process stale CI evidence or ignore recovery restrictions.
 4. If the upgrade fails, keep dispatch stopped. Before any new decisions, rollback can restore the consistent pre-upgrade snapshot with its matching software. After any intervening writes, restoring it would lose events and may resurrect old claims. Preserve the current ledger, reconcile work and repair forward with recovery-aware software. Never roll back a safety hold to resume work.
+
+## Suspend or resume queue work
+
+Use [queue holds](specs/tracker.md#queue-holds) only by explicit operator
+choice. Verify on the host that the task stopped, cannot restart from an old
+launch and has no submission in flight. Match the task, worker and session to
+the step. A timeout, missing heartbeat or failed poll proves none of this.
+Reconcile uncertain dispatch or delivery before acting; never launch a duplicate.
+Do not edit the database or use these commands to lift a safety hold.
+
+Read `board` and `history PLAN` before **each** command. Use the latest event
+ID for the target step, not the plan. The examples use illustrative IDs and
+bindings; replace them with the observed values. Keep reasons non-sensitive.
+
+```sh
+org-work --db DB board
+org-work --db DB history 12
+# Confirm cancellation and that the selection has not been claimed.
+org-work --db DB hold-assignment 12 format 41 'Cancelled before claim; worker stopped'
+# Later, after checking the host and rereading board and history:
+org-work --db DB resume-held 12 format 43 'Worker available; old launch reconciled'
+```
+
+The selection survives. Other eligible work can use the worker while this
+step is held. Resuming only restores queue eligibility under normal gates;
+it does not launch a worker. For a stopped **claimed** task, see below.
+
+For an unrelated upstream CI failure, verify the failing check against the
+base and confirm the exact submitted head and PR. Optionally identify a
+separate fix step (here `15 update-dependency`). The reference is not approval.
+
+```sh
+org-work --db DB history 12
+org-work --db DB hold-ci 12 export 56 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+  https://github.com/example/lib/pull/27 'Dependency check also fails on base' 15 update-dependency
+# Later, after verifying the fix and rereading board and history:
+org-work --db DB resume-held 12 export 58 'Base fixed; refresh the branch'
+```
+
+The PR still counts against the repository branch limit. The fix does not
+release the hold. Resume marks the original coder busy in `ci-rework`, not
+`ci`. The coder must submit a different head within scope and repeat review
+and CI. Neither command authorizes a merge or bypasses delivery checks.
 
 ## Recover a stopped claim
 
