@@ -20,6 +20,17 @@ func equalValue(a, b *string) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
 func (s *Store) stepTx(ctx context.Context, p int64, k string, f func(*sql.Tx, Step) error) error {
+	return s.withStep(ctx, p, k, func(tx *sql.Tx, st Step) error {
+		if st.Pause != nil {
+			return errors.New("step paused by operator")
+		}
+		if st.State == "assignment-held" || st.State == "ci-held" {
+			return errors.New("step held by operator")
+		}
+		return f(tx, st)
+	})
+}
+func (s *Store) withStep(ctx context.Context, p int64, k string, f func(*sql.Tx, Step) error) error {
 	return s.transaction(ctx, false, func(tx *sql.Tx) error {
 		st, err := readStep(ctx, tx, p, k)
 		if err != nil {
@@ -97,10 +108,15 @@ func (s *Store) submit(ctx context.Context, p int64, k, actor, provider, model, 
 			return errors.New("only the assigned coder may submit unfinished work")
 		}
 		if equalValue(st.SHA, &sha) {
-			if st.State == "coding" {
+			if st.State == "coding" || st.State == "ci-rework" {
 				return errors.New("rejected patch must be changed")
 			}
 			return nil
+		}
+		if st.State == "ci-rework" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM queue_waits WHERE plan=? AND key=? AND phase='ci-rework'`, p, k); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE steps SET state='review',sha=? WHERE plan=? AND key=?`, sha, p, k); err != nil {
 			return err

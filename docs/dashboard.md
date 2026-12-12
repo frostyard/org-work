@@ -27,9 +27,13 @@ committed changes about once a second and sends Datastar SSE patches through
 reconnects with backoff and gets a complete current snapshot, not a replay.
 “Disconnected” or “Ledger unavailable” means the board shows the last
 available snapshot. Historical events are capped at the latest 24. Arrows in
-step cards point from each prerequisite to its dependent step; non-dependency
-blockers (such as the branch cap) appear separately. A worker selection is
-not a claim. A historical ledger can contain claims without a recorded model.
+step cards point from each prerequisite to its dependent step. A worker
+selection is not a claim. A historical ledger can contain claims without a
+recorded model.
+
+- **Queued steps** include normal waits for a prerequisite, a capacity slot, worker selection or a busy worker. Check the listed limits before investigating a missing assignment.
+- **Blocked steps** include missing prerequisites, unfamiliar blockers and operator interventions such as holds, parks and [pauses](specs/tracker.md#step-pauses). A paused card shows its previous phase, reason and prior event ID. Use `history PLAN`, not that prior ID, to find the event for unpause. A paused step uses no active slot or worker, but a submitted head still counts against the repository branch limit.
+- **Needs a human** counts approvals, eligible manual verification and merges. The dashboard cannot perform these actions.
 
 ## Disposable browser demo
 

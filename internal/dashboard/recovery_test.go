@@ -16,8 +16,8 @@ func TestRecoveryProjection(t *testing.T) {
 	}{
 		{"park", "parked", "Parked", "parked", "Step parked", ""},
 		{"safety-hold", "parked", "Safety hold", "safety-held", "Safety hold applied", ""},
-		{"release", "queued", "Blocked", "released", "Step released to queue", ""},
-		{"reassign", "queued", "Blocked", "reassignment-requested", "Reassignment requested", "implementer-new"},
+		{"release", "queued", "Queued · Waiting for worker", "released", "Step released to queue", ""},
+		{"reassign", "queued", "Queued · Waiting for worker", "reassignment-requested", "Reassignment requested", "implementer-new"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			recovery := ledger.Recovery{
@@ -34,7 +34,7 @@ func TestRecoveryProjection(t *testing.T) {
 				AssignmentsRequired: &required,
 				Activity:            []ledger.Event{{Plan: 1, Step: &st.Key, Actor: "operator", Action: tc.event, Evidence: string(data)}},
 			})
-			if v.Active != 0 || v.Blocked != 1 || v.Plans[0].Steps[0].Status.Label != tc.badge {
+			if v.Active != 0 || v.Blocked+v.Queued != 1 || (v.Blocked == 1) != (tc.state == "parked") || v.Plans[0].Steps[0].Status.Label != tc.badge {
 				t.Fatalf("wrong status or capacity: %+v", v)
 			}
 			var out bytes.Buffer

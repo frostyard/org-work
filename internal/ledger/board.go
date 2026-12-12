@@ -10,7 +10,7 @@ import (
 
 const stepColumns = `plan,key,repo,brief,done,deps,kind,state,coder,provider,sha,pr,integration`
 
-func stepQuery(assignments, recoveries bool) string {
+func stepQuery(assignments, recoveries, waits, pauses bool) string {
 	columns, from := stepColumns, ` FROM steps`
 	if assignments {
 		columns += `,selection`
@@ -24,6 +24,18 @@ func stepQuery(assignments, recoveries bool) string {
 	} else {
 		columns += `,NULL`
 	}
+	if waits {
+		columns += `,phase,details`
+		from += ` LEFT JOIN queue_waits USING(plan,key)`
+	} else {
+		columns += `,NULL,NULL`
+	}
+	if pauses {
+		columns += `,snapshot`
+		from += ` LEFT JOIN pauses USING(plan,key)`
+	} else {
+		columns += `,NULL`
+	}
 	return `SELECT ` + columns + from
 }
 
@@ -32,8 +44,8 @@ type scanner interface{ Scan(...any) error }
 func scanStep(row scanner) (Step, error) {
 	var st Step
 	var deps string
-	var config, selection, recovery *string
-	err := row.Scan(&st.Plan, &st.Key, &st.Repo, &st.Brief, &st.Done, &deps, &st.Kind, &st.State, &st.Coder, &st.Provider, &st.SHA, &st.PR, &config, &selection, &recovery)
+	var config, selection, recovery, phase, details, snapshot *string
+	err := row.Scan(&st.Plan, &st.Key, &st.Repo, &st.Brief, &st.Done, &deps, &st.Kind, &st.State, &st.Coder, &st.Provider, &st.SHA, &st.PR, &config, &selection, &recovery, &phase, &details, &snapshot)
 	if err != nil {
 		return Step{}, err
 	}
@@ -74,10 +86,20 @@ func scanStep(row scanner) (Step, error) {
 			return Step{}, errors.New("unknown recovery action")
 		}
 	}
+	if phase != nil {
+		if err := projectWait(&st, *phase, *details); err != nil {
+			return Step{}, err
+		}
+	}
+	if snapshot != nil {
+		if err := projectPause(&st, *snapshot); err != nil {
+			return Step{}, err
+		}
+	}
 	return st, nil
 }
 func readStep(ctx context.Context, tx *sql.Tx, p int64, k string) (Step, error) {
-	st, err := scanStep(tx.QueryRowContext(ctx, stepQuery(true, true)+` WHERE plan=? AND key=?`, p, k))
+	st, err := scanStep(tx.QueryRowContext(ctx, stepQuery(true, true, true, true)+` WHERE plan=? AND key=?`, p, k))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Step{}, fmt.Errorf("unknown step %d/%s", p, k)
 	}
@@ -107,30 +129,33 @@ type gates struct {
 func newGates(l Limits) *gates {
 	return &gates{limits: l, done: make(map[stepID]bool), coding: make(map[string]bool), branches: make(map[string]int)}
 }
-func (g *gates) add(p int64, key, repo, state string, coder *string) {
+func (g *gates) add(p int64, key, repo, state string, coder *string, hasHead bool) {
 	switch state {
 	case "done":
 		g.done[stepID{p, key}] = true
-	case "queued", "parked":
+	case "queued", "parked", "assignment-held":
+	case "paused":
+		if hasHead {
+			g.branches[repo]++
+		}
+	case "ci-held":
+		g.branches[repo]++
 	case "ready-for-human":
 		g.human++
 		g.branches[repo]++
 	default:
 		g.active++
 		g.branches[repo]++
-		if state == "coding" && coder != nil {
+		if (state == "coding" || state == "ci-rework") && coder != nil {
 			g.coding[*coder] = true
 		}
 	}
 }
 func (g *gates) blockers(st Step) []string {
-	if st.State == "parked" {
+	if st.State != "queued" {
 		return st.Blockers
 	}
 	out := []string{}
-	if st.State != "queued" {
-		return out
-	}
 	for _, k := range st.Deps {
 		if !g.done[stepID{st.Plan, k}] {
 			out = append(out, "Waiting for "+k)
@@ -156,7 +181,9 @@ func readGates(ctx context.Context, tx *sql.Tx) (*gates, error) {
 		return nil, err
 	}
 	g := newGates(l)
-	rows, err := tx.QueryContext(ctx, `SELECT plan,key,repo,state,coder FROM steps WHERE state!='queued'`)
+	rows, err := tx.QueryContext(ctx, `SELECT plan,key,repo,
+		CASE WHEN snapshot IS NOT NULL THEN 'paused' ELSE coalesce(phase,state) END,coder,sha IS NOT NULL
+		FROM steps LEFT JOIN queue_waits USING(plan,key) LEFT JOIN pauses USING(plan,key) WHERE state!='queued'`)
 	if err != nil {
 		return nil, err
 	}
@@ -165,10 +192,11 @@ func readGates(ctx context.Context, tx *sql.Tx) (*gates, error) {
 		var p int64
 		var k, repo, state string
 		var coder *string
-		if err = rows.Scan(&p, &k, &repo, &state, &coder); err != nil {
+		var hasHead bool
+		if err = rows.Scan(&p, &k, &repo, &state, &coder, &hasHead); err != nil {
 			return nil, err
 		}
-		g.add(p, k, repo, state, coder)
+		g.add(p, k, repo, state, coder, hasHead)
 	}
 	return g, rows.Err()
 }
@@ -204,13 +232,15 @@ func readBoard(ctx context.Context, tx *sql.Tx, b *Board) error {
 	}
 	// A mode=ro observer may open an existing ledger before any writer
 	// migrates it. Detect its schema inside the same snapshot as the rows.
-	var hasAssignments, hasRecoveries bool
+	var hasAssignments, hasRecoveries, hasWaits, hasPauses bool
 	if err := tx.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='assignments'),
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recoveries')`).Scan(&hasAssignments, &hasRecoveries); err != nil {
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recoveries'),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='queue_waits'),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pauses')`).Scan(&hasAssignments, &hasRecoveries, &hasWaits, &hasPauses); err != nil {
 		return err
 	}
-	query := stepQuery(hasAssignments, hasRecoveries)
+	query := stepQuery(hasAssignments, hasRecoveries, hasWaits, hasPauses)
 	rows, err := tx.QueryContext(ctx, query+` ORDER BY plan,key`)
 	if err != nil {
 		return err
@@ -221,7 +251,7 @@ func readBoard(ctx context.Context, tx *sql.Tx, b *Board) error {
 		if err != nil {
 			return err
 		}
-		g.add(st.Plan, st.Key, st.Repo, st.State, st.Coder)
+		g.add(st.Plan, st.Key, st.Repo, st.State, st.Coder, st.SHA != nil)
 		b.Steps = append(b.Steps, st)
 	}
 	if err = rows.Err(); err != nil {

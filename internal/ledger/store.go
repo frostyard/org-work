@@ -46,7 +46,21 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db}
 	ctx := context.Background()
-	err = s.transaction(ctx, false, func(tx *sql.Tx) error { _, e := tx.ExecContext(ctx, schema); return e })
+	err = s.transaction(ctx, false, func(tx *sql.Tx) error {
+		// Upgrade both legacy CI-rework fences atomically with the additive
+		// pauses table. CREATE IF NOT EXISTS alone leaves the old triggers live.
+		var hasPauses bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pauses')`).Scan(&hasPauses); err != nil {
+			return err
+		}
+		if !hasPauses {
+			if _, err := tx.ExecContext(ctx, `DROP TRIGGER IF EXISTS wait_event; DROP TRIGGER IF EXISTS wait_busy`); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, schema)
+		return err
+	})
 	if err != nil {
 		db.Close()
 		return nil, err
