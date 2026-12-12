@@ -50,3 +50,57 @@ CREATE TABLE IF NOT EXISTS assignment_policy (
   required INTEGER NOT NULL CHECK(required IN (0,1))
 );
 INSERT INTO assignment_policy VALUES(1,0) ON CONFLICT(id) DO NOTHING;
+
+-- Parked is a projection over queued, not a new steps.state. Keep the latest
+-- operator decision (including the cumulative retired list) after a new claim.
+CREATE TABLE IF NOT EXISTS recoveries (
+  plan INTEGER NOT NULL,
+  key TEXT NOT NULL,
+  recovery TEXT NOT NULL CHECK(json_valid(recovery)),
+  PRIMARY KEY(plan,key),
+  FOREIGN KEY(plan,key) REFERENCES steps(plan,key)
+);
+
+-- Older brokers may keep writing during an upgrade. They see a queued row,
+-- but only a fresh selection consistent with the operator decision can bind.
+CREATE VIEW IF NOT EXISTS recovery_bindings AS
+SELECT plan,key,json_extract(selection,'$.actor') AS actor,
+       json_extract(selection,'$.provider') AS provider
+FROM recoveries JOIN assignments USING(plan,key)
+WHERE (json_extract(recovery,'$.action')='release' OR
+      (json_extract(recovery,'$.action')='reassign' AND
+       json_extract(recovery,'$.preferred')=json_extract(selection,'$.actor')))
+  AND json_extract(selection,'$.actor') IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM json_each(recovery,'$.retired')
+                  WHERE value=json_extract(selection,'$.actor') COLLATE NOCASE);
+
+CREATE TRIGGER IF NOT EXISTS recovery_assign AFTER INSERT ON assignments
+WHEN EXISTS (SELECT 1 FROM recoveries WHERE plan=NEW.plan AND key=NEW.key)
+ AND NOT EXISTS (SELECT 1 FROM recovery_bindings WHERE plan=NEW.plan AND key=NEW.key)
+BEGIN SELECT RAISE(ABORT,'assignment blocked by operator recovery'); END;
+
+CREATE TRIGGER IF NOT EXISTS recovery_replace AFTER UPDATE ON assignments
+WHEN EXISTS (SELECT 1 FROM recoveries WHERE plan=NEW.plan AND key=NEW.key)
+ AND NOT EXISTS (SELECT 1 FROM recovery_bindings WHERE plan=NEW.plan AND key=NEW.key)
+BEGIN SELECT RAISE(ABORT,'replacement blocked by operator recovery'); END;
+
+-- A reset clears every binding. No direct queued -> review (stale submit),
+-- unselected claim, or write under a retired or held binding can proceed.
+CREATE TRIGGER IF NOT EXISTS recovery_step BEFORE UPDATE ON steps
+WHEN EXISTS (SELECT 1 FROM recoveries WHERE plan=OLD.plan AND key=OLD.key)
+ AND (NEW.state!='queued' OR NEW.coder IS NOT NULL OR NEW.provider IS NOT NULL
+      OR NEW.sha IS NOT NULL OR NEW.pr IS NOT NULL)
+ AND ((OLD.state='queued' AND (NEW.state!='coding' OR NEW.sha IS NOT NULL OR NEW.pr IS NOT NULL))
+      OR NOT EXISTS (SELECT 1 FROM recovery_bindings WHERE plan=OLD.plan AND key=OLD.key
+                     AND actor=NEW.coder AND provider=NEW.provider))
+BEGIN SELECT RAISE(ABORT,'step write blocked by operator recovery'); END;
+
+-- The submit UPDATE does not carry the caller's identity. Validate the event
+-- in the same transaction too, including after a replacement coder claims.
+CREATE TRIGGER IF NOT EXISTS recovery_actor BEFORE INSERT ON events
+WHEN NEW.action IN ('claimed','submitted')
+ AND EXISTS (SELECT 1 FROM recoveries WHERE plan=NEW.plan AND key=NEW.step)
+ AND NOT EXISTS (SELECT 1 FROM recovery_bindings JOIN steps USING(plan,key)
+                 WHERE plan=NEW.plan AND key=NEW.step AND actor=NEW.actor
+                   AND coder=NEW.actor AND steps.provider=recovery_bindings.provider)
+BEGIN SELECT RAISE(ABORT,'actor blocked by operator recovery'); END;

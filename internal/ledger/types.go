@@ -27,6 +27,14 @@ type Assignment struct {
 	AssignedBy string `json:"assigned_by"`
 }
 
+type Recovery struct {
+	Action    string     `json:"action"`
+	Reason    string     `json:"reason"`
+	Previous  Assignment `json:"previous"`
+	Preferred string     `json:"preferred,omitempty"`
+	Retired   []string   `json:"retired"`
+}
+
 type Step struct {
 	Plan        int64        `json:"plan"`
 	Key         string       `json:"key"`
@@ -43,6 +51,7 @@ type Step struct {
 	Integration *Integration `json:"integration"`
 	Blockers    []string     `json:"blockers"`
 	Assignment  *Assignment  `json:"assignment,omitempty"`
+	Recovery    *Recovery    `json:"recovery,omitempty"`
 }
 type Limits struct {
 	ID       int `json:"id"`

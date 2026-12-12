@@ -11,6 +11,7 @@ These documents describe repository behavior, not a running installation.
 - [Implementation map](implementation-interfaces.md) — entry points, packages and trust boundaries.
 - [Dashboard](dashboard.md) — loopback viewing, demo and frontend provenance.
 - [Managed assignment rollout](assignment-rollout.md) — transition from direct claims to named selection.
+- [Operator claim recovery](specs/tracker.md#claim-recovery) — parking, immutable safety holds, release and reassignment. Read the [upgrade and rollback precautions](assignment-rollout.md#recovery-upgrade-and-rollback) first.
 - [Pine integration scope](pine-integration-proposal.md) — implemented notifications versus host responsibilities.
 - [Original language-neutral porting specification](PORTING.md) — preserved baseline. Its optional 13-step fixture is not distributed here; use the [three-step example](../examples/contract.json) for a smaller mixed plan. See the current specs below for additions.
 
@@ -32,8 +33,9 @@ These documents describe repository behavior, not a running installation.
 ## Decisions
 
 ADRs 0001–0003 record repository conventions adopted on 2026-12-11. ADRs
-0004–0007 document decisions already embodied in the implementation. Dates
-record adoption here, not earlier development or deployment dates.
+0004–0007 document decisions already embodied in the implementation. ADR
+0008 defines operator recovery of managed claims. Dates record adoption
+here, not earlier development or deployment dates.
 
 - [0001 — Record architecture decisions](adr/0001-record-architecture-decisions.md)
 - [0002 — Agent-portable instruction surface](adr/0002-agent-portable-instruction-surface.md)
@@ -42,6 +44,7 @@ record adoption here, not earlier development or deployment dates.
 - [0005 — Bind independent review and delivery evidence to the submitted head](adr/0005-head-bound-evidence.md)
 - [0006 — Fix MCP identities at launch and persist implementer selection](adr/0006-fixed-worker-identities.md)
 - [0007 — Notify from outstanding work, not from event history](adr/0007-snapshot-handoffs.md)
+- [0008 — Retire stalled claims by explicit operator decision](adr/0008-operator-claim-recovery.md)
 - [Org-wide decisions and applicable baseline](org-adrs.md)
 
 ## Plans

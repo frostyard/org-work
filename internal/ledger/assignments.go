@@ -26,6 +26,11 @@ func eligibleCoder(ctx context.Context, tx *sql.Tx, st Step, actor string) error
 	if !approved || st.State != "queued" || st.Kind != "code" {
 		return errors.New("expected an approved queued code step")
 	}
+	if st.Recovery != nil {
+		if err := st.Recovery.checkActor(actor); err != nil {
+			return err
+		}
+	}
 	g, err := readGates(ctx, tx)
 	if err != nil {
 		return err
@@ -76,6 +81,14 @@ func (s *Store) Assign(ctx context.Context, p int64, k, by, actor, provider, mod
 }
 
 func checkIdentity(st Step, actor, provider, model string) error {
+	if st.Recovery != nil {
+		if st.Assignment == nil {
+			return errors.New("recovered step requires a fresh assignment")
+		}
+		if err := st.Recovery.checkActor(actor); err != nil {
+			return err
+		}
+	}
 	if a := st.Assignment; a != nil && (a.Actor != actor || a.Provider != provider || a.Model != model) {
 		return errors.New("actor, provider and model must match the selected assignment")
 	}
