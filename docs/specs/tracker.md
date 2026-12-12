@@ -19,6 +19,7 @@ positive integer. `SHA` is exactly 40 lowercase hexadecimal characters.
 | `verify-manual PLAN KEY EVIDENCE` | Same; operator only |
 | `observe PLAN KEY pr\|green\|merged SHA EVIDENCE` | Same; non-integrated steps only |
 | `require-assignments` | Same; see [worker policy](workers.md) |
+| `recover PLAN KEY EXPECTED_EVENT ACTION REASON [TARGET]` | Same; [operator only](#claim-recovery) |
 | `board` | `{plans,steps,limits}`; arrays ordered by ID and by `(plan,key)` respectively |
 | `history PLAN` | Event array in increasing event ID order |
 | `ci-wake` | `{wakeAgent,steps}`; every `ci` row in board order, full fields, independent of integration; `false` and `[]` if empty |
@@ -48,12 +49,55 @@ the manifest is inline, not a filename. For example:
 ## Rules
 
 1. Plans move `proposed → accepted → approved → completed`. No steps exist before approval. Every selected ID must be in the required source state. A duplicate ID, bad manifest or wrong state must leave the entire operation's rows and events unchanged. No wildcard or reapproval is available.
-2. `board` reads one snapshot. Each step carries `plan,key,repo,brief,done,deps,kind,state,coder,provider,sha,pr,integration,blockers`. `deps` and `blockers` are arrays; absent integration is `null`; absent [assignment](workers.md) is omitted. Coder, provider, SHA and PR start null.
-3. Queued rows list `Waiting for KEY` in dependency order for unmet prerequisites. For queued code append, in order, `Human review queue full` at the `ready-for-human` cap, `Active work limit` at the combined `coding/review/reviewed/ci` cap, then `Repository branch limit` at the active plus human-ready cap for that repo. Count across plans. Other states have no blockers. Actor availability is checked separately at selection and claim.
+2. `board` reads one snapshot. Each step carries `plan,key,repo,brief,done,deps,kind,state,coder,provider,sha,pr,integration,blockers`. `deps` and `blockers` are arrays; absent integration is `null`; absent [assignment](workers.md) and [recovery](#claim-recovery) are omitted. Coder, provider, SHA and PR start null.
+3. Queued rows list `Waiting for KEY` in dependency order for unmet prerequisites. For queued code append, in order, `Human review queue full` at the `ready-for-human` cap, `Active work limit` at the combined `coding/review/reviewed/ci` cap, then `Repository branch limit` at the active plus human-ready cap for that repo. Count across plans. Held rows project as `parked` with a hold blocker. Other states have no blockers. Actor availability is checked separately at selection and claim.
 4. A claim starts eligible code in `coding`. A new head submitted by the bound coder on unfinished work moves it to `review`, retaining any PR. The same head is a no-op except after rejection, when it must fail. Independent review of that exact SHA with nonblank notes moves to `reviewed` on pass or back to `coding` on rejection.
 5. Observations require nonblank evidence and the current submitted SHA, not a merge commit. `pr` binds `https://github.com/OWNER/REPO/pull/N` in the assigned repo (case-insensitive match, positive decimal N, no leading zero) and moves `reviewed → ci`. Rebinding requires the identical URL. `green` moves `ci → ready-for-human`; only `merged` moves that state to `done`. Integrated observations require the [coordinator](coordinator.md).
 6. Manual verification requires a queued manual step, completed dependencies and nonblank evidence, not a capacity slot. It goes directly to `done`. Completing the last step completes its plan in the same transaction.
 7. State transitions and assignment changes commit with their event. Limits, assignment policy, derived completion and idempotent retries do not add plan events. Repeated `ci-wake` reads neither acknowledge work nor call GitHub.
+
+## Claim recovery
+
+```text
+org-work --db PATH recover PLAN KEY EXPECTED_EVENT ACTION REASON [TARGET]
+```
+
+This is an operator decision, **not an MCP tool**. Before acting, verify the
+old worker has stopped and secure its checkout. A timeout is not proof. See
+[operator precautions](../assignment-rollout.md#recovery-upgrade-and-rollback).
+
+1. Inspect `board` and `history PLAN`. Filter history to events whose `step` equals `KEY`. Use the last matching `id` (a positive integer) as `EXPECTED_EVENT`, not the last plan event, a timestamp or a board version. Require a nonblank `REASON`.
+2. Under the write lock, require that same latest step event and an approved, managed `code` step. Recover a bound `coding` claim, not an unclaimed selection or legacy unmanaged claim. An ordinary park retains the displaced assignment for subsequent release or reassignment. Reject integration, any SHA or PR, and **all** post-submission work, including `coding` after rejected review.
+3. Commit the transition and one step event by `operator` together. Reject stale expectations and invalid transitions without changing the step or history. On a lost response, reread both views; never automatically retry with a newer event ID.
+
+| `ACTION` | History `action` | Board result |
+| --- | --- | --- |
+| `park` | `parked` | `parked`, blocked until operator release or reassignment |
+| `safety-hold` | `safety-held` | `parked`, immutable; no recovery action, selection or claim can reopen it |
+| `release` | `released` | `queued`, no requested successor |
+| `reassign` | `reassignment-requested` | `queued`, only `TARGET` may be selected |
+
+Only `reassign` accepts and requires `TARGET`. It must match the [implementer
+name format](workers.md#assignment-rules) and must not be retired. The CLI
+checks syntax, not roster membership. A host UI must verify membership before
+requesting reassignment; the orchestrator checks its own roster at selection.
+
+Each action leaves the stored step `queued`, with `assignment` omitted and
+`coder` and `provider` null. On `board`, a hold overrides that state with
+`parked` and nonempty `blockers`; otherwise normal queue gates apply. A park
+frees capacity but leaves the plan `approved` and dependent steps waiting.
+Nothing approves, completes, dispatches or reserves work. A released or
+retargeted step requires a [fresh selection and claim](workers.md#assignment-rules).
+
+`Step.Recovery` is an optional `*Recovery` exposed as `recovery` on board rows:
+
+| JSON field | Meaning |
+| --- | --- |
+| `action` | Recovery command action, distinct from the history verb |
+| `reason` | Operator's reason |
+| `previous` | Displaced `Assignment` (`actor,provider,model,reason,assigned_by`), not a live selection |
+| `preferred` | Omitted when empty; **mandatory** successor after `reassign`, not a hint |
+| `retired` | Array of actor names barred from this step, cumulative across recoveries |
 
 ## Dashboard
 
@@ -69,5 +113,6 @@ signals degraded health; recovery updates health even if the board is unchanged.
 ## Verification and references
 
 - Run `go test ./acceptance ./internal/ledger ./internal/dashboard`. Check batch rollback, two claims racing for one slot, stale heads, wake order, stream reconnect and failure recovery.
-- Rationale: [ADR-0004](../adr/0004-transactional-ledger.md), [ADR-0005](../adr/0005-head-bound-evidence.md).
-- Context: [vision](../design/vision.md), [tracker design](../design/tracker.md), [phase 1](../plans/roadmap.md#phase-1).
+- Check competing recovery and submission, stale event IDs, rejection after submission, both hold types across restart, freed capacity and still-blocked dependents.
+- Rationale: [ADR-0004](../adr/0004-transactional-ledger.md), [ADR-0005](../adr/0005-head-bound-evidence.md), [ADR-0008](../adr/0008-operator-claim-recovery.md).
+- Context: [vision](../design/vision.md), [tracker design](../design/tracker.md), [phase 1](../plans/roadmap.md#phase-1), [claim recovery](../plans/roadmap.md#claim-recovery).

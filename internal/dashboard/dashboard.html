@@ -70,6 +70,14 @@
           <li class="step" id="{{stepID .Plan .Key}}" tabindex="-1">
             <div class="step-head"><div><h4>{{.Key}}</h4><p class="repo">{{.Repo}} <span aria-hidden="true">·</span> {{if eq .Kind "manual"}}Manual step{{else}}Code step{{end}}</p></div>{{template "badge" .Status}}</div>
             <p class="brief">{{.Brief}}</p>
+            {{if eq .State "parked"}}<p class="blockers">Dispatch disabled · No active work slot used{{if and .Recovery (eq .Recovery.Action "safety-hold")}} · Cannot be released or reassigned{{end}}</p>{{end}}
+            {{with .Recovery}}
+            <dl class="fields">
+              <div><dt>Previous worker</dt><dd>{{.Previous.Actor}} · <code>{{.Previous.Model}}</code></dd></div>
+              <div><dt>Recovery reason</dt><dd>{{.Reason}}</dd></div>
+              {{if and .Preferred (eq $step.State "queued") (not $step.Assignment)}}<div><dt>Required next worker</dt><dd>{{.Preferred}} · Awaiting selection</dd></div>{{end}}
+            </dl>
+            {{end}}
             {{if .Dependencies}}
             <ul class="dependencies" aria-label="Prerequisites">
               {{range .Dependencies}}
@@ -86,8 +94,8 @@
               <summary>Completion criteria, worker &amp; delivery</summary>
               <dl class="fields">
                 <div><dt>Completion criteria</dt><dd>{{.Done}}</dd></div>
-                <div><dt>Selected worker</dt><dd>{{if .Assignment}}{{with .Assignment}}<strong>{{.Actor}}</strong> · {{.Provider}}<br>Model: <code>{{.Model}}</code><br>Selected by {{.AssignedBy}} — {{.Reason}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if .Coder}}Not recorded for this claim{{else if eq .State "queued"}}No worker selected{{else}}Not recorded{{end}}</dd></div>
-                <div><dt>Actual claimant</dt><dd>{{if .Coder}}<strong>{{.Coder}}</strong> {{with .Provider}}· {{.}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if eq .State "queued"}}Not claimed yet{{else}}Unknown · not recorded{{end}}</dd></div>
+                <div><dt>Selected worker</dt><dd>{{if .Assignment}}{{with .Assignment}}<strong>{{.Actor}}</strong> · {{.Provider}}<br>Model: <code>{{.Model}}</code><br>Selected by {{.AssignedBy}} — {{.Reason}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if .Coder}}Not recorded for this claim{{else if or (eq .State "queued") (eq .State "parked")}}No worker selected{{else}}Not recorded{{end}}</dd></div>
+                <div><dt>Actual claimant</dt><dd>{{if .Coder}}<strong>{{.Coder}}</strong> {{with .Provider}}· {{.}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if eq .State "parked"}}No active claim{{else if eq .State "queued"}}Not claimed yet{{else}}Unknown · not recorded{{end}}</dd></div>
                 {{with .SHA}}<div><dt>Submitted commit</dt><dd><code>{{.}}</code></dd></div>{{end}}
                 {{with .PR}}<div><dt>Pull request</dt><dd>{{template "reference" .}}</dd></div>{{end}}
               </dl>

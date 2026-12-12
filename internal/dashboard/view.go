@@ -62,6 +62,11 @@ func planStatus(state string) badge {
 
 func stepStatus(st stepView) badge {
 	switch st.State {
+	case "parked":
+		if st.Recovery != nil && st.Recovery.Action == "safety-hold" {
+			return badge{"blocked", "⊘", "Safety hold"}
+		}
+		return badge{"blocked", "Ⅱ", "Parked"}
 	case "queued":
 		for _, dep := range st.Dependencies {
 			if !dep.Done {
@@ -164,6 +169,8 @@ func describe(e ledger.Event) activityView {
 	label := map[string]string{
 		"proposed": "Plan proposed", "accepted": "Plan accepted", "approved": "Plan approved",
 		"assigned": "Worker selected", "reassigned": "Worker selection changed", "claimed": "Work claimed",
+		"parked": "Step parked", "safety-held": "Safety hold applied",
+		"released": "Step released to queue", "reassignment-requested": "Reassignment requested",
 		"submitted": "Patch submitted", "coding": "Changes requested", "reviewed": "Independent review passed",
 		"verified": "Manual step verified", "pr": "Pull request recorded", "green": "Checks passed", "merged": "Merge recorded",
 	}[e.Action]
@@ -182,6 +189,15 @@ func describe(e ledger.Event) activityView {
 		var worker ledger.Assignment
 		if json.Unmarshal([]byte(e.Evidence), &worker) == nil && worker.Actor != "" {
 			a.EvidenceLines = []string{worker.Actor + " · " + worker.Model, worker.Reason}
+			return a
+		}
+	case "parked", "safety-held", "released", "reassignment-requested":
+		var recovery ledger.Recovery
+		if json.Unmarshal([]byte(e.Evidence), &recovery) == nil && recovery.Reason != "" && recovery.Previous.Actor != "" {
+			a.EvidenceLines = []string{"Previous worker: " + recovery.Previous.Actor, recovery.Reason}
+			if recovery.Preferred != "" {
+				a.EvidenceLines = append(a.EvidenceLines, "Requested worker: "+recovery.Preferred)
+			}
 			return a
 		}
 	case "coding", "reviewed", "pr", "green", "merged":

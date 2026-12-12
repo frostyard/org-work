@@ -38,6 +38,13 @@ repository, not production deployments, approvals or hosted settings.
 - [x] Map the implementation into the [agent-ready repository](../design/agent-ready-repository.md), recording [decisions and contracts](../README.md) and the [maintainer checks](../new-repository.md).
 - **Done when:** the documentation index resolves, design-to-ADR backlinks pass and a maintainer can locate each contract's tests without any host-specific runbook.
 
+## Claim recovery
+
+**Operator control of stopped, unsubmitted claims**
+
+- [ADR-0008](../adr/0008-operator-claim-recovery.md) extends the [tracker](../design/tracker.md) and [worker](../design/workers.md) designs with [guarded transitions](../specs/tracker.md#claim-recovery) and [selection restrictions](../specs/workers.md#assignment-rules).
+- **Done when:** a stale recovery cannot undo a submission, a park frees capacity without satisfying dependencies, a safety hold survives restart and cannot be released, and only a fresh eligible selection can claim released work. Verify on a disposable upgraded ledger, including denial of delayed writes by retired actors.
+
 ## Later / ideas
 
 No additional phases are scheduled here. Host installation, scheduling,

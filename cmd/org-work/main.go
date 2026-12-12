@@ -12,12 +12,18 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/frostyard/org-work/internal/dashboard"
 	"github.com/frostyard/org-work/internal/ledger"
 	"github.com/frostyard/org-work/internal/mcp"
 )
+
+const recoverUsage = `recover PLAN KEY EXPECTED_EVENT ACTION REASON [TARGET]
+      Operator only. Use the latest event ID for KEY from history PLAN.
+      ACTION: park, safety-hold, release, or reassign. Only reassign takes an implementer-* TARGET.
+      Safety holds cannot be released or reassigned. Returning to queue does not select or claim.`
 
 const usage = `Usage: org-work [--db PATH] COMMAND [ARGS]
 
@@ -26,6 +32,7 @@ const usage = `Usage: org-work [--db PATH] COMMAND [ARGS]
   approve PLAN REVISION MANIFEST_FILE  approve-batch BATCH_FILE
   board                                history PLAN
   limits ACTIVE BRANCHES HUMAN         verify-manual PLAN KEY EVIDENCE
+  ` + recoverUsage + `
   observe PLAN KEY pr|green|merged SHA EVIDENCE
   ci-wake                              require-assignments
   dashboard [--addr HOST:PORT]         (default 0.0.0.0:8080; read-only)
@@ -228,6 +235,37 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			n[i] = v
 		}
 		err = s.SetLimits(ctx, n[0], n[1], n[2])
+	case "recover":
+		if len(args) < 5 || len(args) > 6 {
+			return errors.New(recoverUsage)
+		}
+		p, e := positive(args[0])
+		if e != nil {
+			return e
+		}
+		expectedEvent, e := positive(args[2])
+		if e != nil {
+			return e
+		}
+		key, action, reason := args[1], args[3], args[4]
+		if strings.TrimSpace(key) == "" || strings.TrimSpace(reason) == "" {
+			return errors.New("recover requires a step key and reason")
+		}
+		var target string
+		switch action {
+		case "park", "safety-hold", "release":
+			if len(args) != 5 {
+				return errors.New(recoverUsage)
+			}
+		case "reassign":
+			if len(args) != 6 || !implementerID.MatchString(args[5]) {
+				return errors.New(recoverUsage)
+			}
+			target = args[5]
+		default:
+			return errors.New(recoverUsage)
+		}
+		err = s.Recover(ctx, p, key, expectedEvent, action, reason, target)
 	case "history", "verify-manual", "observe":
 		n := map[string]int{"history": 1, "verify-manual": 3, "observe": 5}[cmd]
 		if err = argc(n); err != nil {
