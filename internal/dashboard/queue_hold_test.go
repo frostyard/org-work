@@ -33,7 +33,7 @@ func TestQueueHoldProjection(t *testing.T) {
 				Activity: []ledger.Event{{Plan: 1, Step: &st.Key, Actor: "operator", Action: tc.action}},
 			})
 			steps := v.Plans[0].Steps
-			if steps[0].Status.Label != tc.badge || v.Blocked != 1 || v.Complete != 0 {
+			if steps[0].Status.Label != tc.badge || v.Queued != 1 || v.Complete != 0 {
 				t.Fatalf("wrong status or capacity: %+v", v)
 			}
 			var out bytes.Buffer
@@ -46,11 +46,11 @@ func TestQueueHoldProjection(t *testing.T) {
 				t.Fatal("hold reason duplicated or not escaped")
 			}
 			if st.State == "ci-rework" {
-				if v.Active != 1 || steps[1].Status.Label != "Blocked" {
+				if v.Active != 1 || v.Blocked != 0 || steps[1].Status.Label != "Queued · Waiting for worker" {
 					t.Fatalf("rework must occupy worker and active slot: %+v", v)
 				}
 			} else {
-				if v.Active != 0 || steps[1].Status.Label != "Queued" {
+				if v.Active != 0 || v.Blocked != 1 || steps[1].Status.Label != "Queued" {
 					t.Fatalf("hold reserved a worker or active slot: %+v", v)
 				}
 				requireText(t, html, "Previous assignment</dt><dd>implementer-old", "original selection")

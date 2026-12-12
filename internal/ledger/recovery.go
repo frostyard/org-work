@@ -58,17 +58,9 @@ func (s *Store) Recover(ctx context.Context, plan int64, key string, expectedEve
 		if st.Kind != "code" || st.Integration != nil || st.SHA != nil || st.PR != nil {
 			return errors.New("recovery requires non-integrated code without a SHA or PR")
 		}
-		// Use the latest step event, not the plan watermark or merely the
-		// current state: a second claim/park cycle must invalidate stale forms.
-		var last Event
-		err := tx.QueryRowContext(ctx, `SELECT id,action,actor,evidence FROM events
-			WHERE plan=? AND step=? ORDER BY id DESC LIMIT 1`, plan, key).
-			Scan(&last.ID, &last.Action, &last.Actor, &last.Evidence)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		last, err := operatorTransition(ctx, tx, st, expectedEvent)
+		if err != nil {
 			return err
-		}
-		if last.ID != expectedEvent {
-			return errors.New("expected event is not the latest step event")
 		}
 		var eligible bool
 		if err := tx.QueryRowContext(ctx, `SELECT state='approved' AND NOT EXISTS

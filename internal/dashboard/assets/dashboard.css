@@ -83,8 +83,9 @@ summary { cursor: pointer; color: var(--accent); font-weight: 650; width: fit-co
 .dependencies li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .18rem .45rem; font-size: .81rem; }
 .dependencies li + li { margin-top: .28rem; }
 .dep { font-size: .71rem; }
-.blockers { margin-top: .5rem; font-size: .8rem; color: #722746; }
-.blockers ul { padding-inline-start: 1.35rem; margin: .05rem 0 .25rem; }
+.blockers, .queue-wait { margin-top: .5rem; font-size: .8rem; color: var(--muted); }
+.blockers { color: #722746; }
+.blockers ul, .queue-wait ul { padding-inline-start: 1.35rem; margin: .05rem 0 .25rem; }
 .step-notes { margin-top: .35rem; }
 .empty { padding: .8rem; color: var(--muted); font-size: .9rem; }
 .empty p { margin-top: .25rem; }

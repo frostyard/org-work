@@ -26,8 +26,44 @@ after the global `--db DB` option. It exposes only `board` and
 
 1. Pause dispatch, drain old clients and stop writers, including long-lived MCP and broker sessions. Take a consistent SQLite backup, including committed changes in the write-ahead log. Test restoration and migration on a private disposable copy first.
 2. Upgrade writers, readers and dispatch consumers together. A recovery-aware writer initializes the additional schema when opening the ledger. Reading an existing file does not migrate it. Migration alone must not retire existing claims, invent assignments or enable mandatory assignment policy.
-3. Compare board and history before resuming. Check that all consumers recognize `parked`, `assignment-held`, `ci-held` and `ci-rework` and enforce retired actors and required successors. **Do not downgrade in place.** Older clients may dispatch a suspended assignment, process stale CI evidence or ignore recovery restrictions.
+3. Compare board and history before resuming. Check that all consumers recognize `parked`, `assignment-held`, `ci-held`, `ci-rework` and `paused` and enforce retired actors and required successors. **Do not downgrade in place.** Older clients may dispatch a suspended assignment, process stale CI evidence or ignore recovery restrictions.
 4. If the upgrade fails, keep dispatch stopped. Before any new decisions, rollback can restore the consistent pre-upgrade snapshot with its matching software. After any intervening writes, restoring it would lose events and may resurrect old claims. Preserve the current ledger, reconcile work and repair forward with recovery-aware software. Never roll back a safety hold to resume work.
+
+## Pause and continue the same step
+
+Use a [step pause](specs/tracker.md#step-pauses) to preserve the current phase,
+worker binding and evidence during an interruption. An ordinary wait for a
+worker or capacity needs no pause. Use `hold-ci` instead if CI rework must
+require a new head, and `recover` for a stopped pre-submission claim whose
+worker must be retired. Never substitute a pause for a safety hold.
+
+1. Verify the task has stopped and cannot restart from a stale launch. Reconcile in-flight submissions, reviews and remote changes. Secure the checkout. The CLI does not stop a process, modify Git or cancel checks. A timeout is not proof of a stopped task.
+2. Read `board` and `history PLAN`. Confirm an approved, managed, non-integrated code step. Match the latest event ID **for that step**, exact state and current submitted head (`-` only if `sha` is null). Use a non-sensitive reason visible to readers. The examples below are alternatives with illustrative bindings.
+
+```sh
+org-work --db DB board
+org-work --db DB history 12
+org-work --db DB pause 12 format 41 coding - 'Checkout unavailable; worker stopped'
+# Or, for a submitted patch:
+org-work --db DB pause 12 export 56 review aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 'Review service unavailable'
+```
+
+The worker and active slot are free. A submitted head still occupies a branch
+slot. Pauses do not complete work or unlock dependents. Before continuing,
+verify the original identity, checkout, head and available capacity. A worker
+may have taken another assignment during the pause; resolve any conflict
+before restoring a coding step. Reread both views. Use the latest **`paused` event ID**, not the previous ID shown
+in `pause.event`:
+
+```sh
+org-work --db DB history 12
+org-work --db DB unpause 12 format 57 'Checkout restored and verified'
+```
+
+Reread the board and continue the restored phase only. Unpause does not
+launch work or bypass review, CI or human merge. On a stale request or lost
+response, reconcile board and history; never retry automatically with a
+newer event ID. Neither action is available through MCP.
 
 ## Suspend or resume queue work
 

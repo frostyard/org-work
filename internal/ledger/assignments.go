@@ -39,14 +39,33 @@ func checkCapacity(ctx context.Context, tx *sql.Tx, st Step, actor string) error
 	if err != nil {
 		return err
 	}
-	// Apply the same start gates on resume, without double-counting the
-	// branch already charged to a held PR. Only mutate this local snapshot.
-	if st.State == "ci-held" {
+	// Apply the same start gates on resume. A held PR or paused head
+	// already owns a branch, even before its first PR observation.
+	if st.State == "ci-held" || (st.Pause != nil && st.SHA != nil) {
 		g.branches[st.Repo]--
 	}
 	st.State = "queued"
 	if reasons := g.blockers(st); len(reasons) > 0 {
 		return errors.New(strings.Join(reasons, "; "))
+	}
+	if st.Pause != nil {
+		switch st.Pause.Phase {
+		case "queued", "coding", "ci-rework":
+			// A selection does not charge a slot, but don't restore a coder
+			// over a new dispatch awaiting its claim. Our own row is paused.
+			var selected bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM steps
+				JOIN assignments USING(plan,key) LEFT JOIN queue_waits USING(plan,key)
+				LEFT JOIN pauses USING(plan,key) WHERE state='queued' AND phase IS NULL
+				AND snapshot IS NULL AND json_extract(selection,'$.actor')=?)`, actor).Scan(&selected); err != nil {
+				return err
+			}
+			if selected {
+				return errors.New("actor assigned to another queued step")
+			}
+		default:
+			return nil // review, reviewed and CI do not reserve the coder
+		}
 	}
 	if g.coding[actor] {
 		return errors.New("actor already coding another step")

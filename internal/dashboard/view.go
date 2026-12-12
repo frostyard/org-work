@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,11 +14,11 @@ import (
 type badge struct{ Tone, Icon, Label string }
 
 type boardView struct {
-	NewPlans, Active, Blocked, Human, Complete int
-	Limits                                     ledger.Limits
-	Policy                                     string
-	Plans                                      []planView
-	Activity                                   []activityView
+	NewPlans, Active, Queued, Blocked, Human, Complete int
+	Limits                                             ledger.Limits
+	Policy                                             string
+	Plans                                              []planView
+	Activity                                           []activityView
 }
 
 type planView struct {
@@ -31,6 +32,8 @@ type stepView struct {
 	ledger.Step
 	Status        badge
 	Dependencies  []dependency
+	CapacityWait  []string
+	WorkerWait    string
 	OtherBlockers []string
 }
 
@@ -62,6 +65,8 @@ func planStatus(state string) badge {
 
 func stepStatus(st stepView) badge {
 	switch st.State {
+	case "paused":
+		return badge{"blocked", "Ⅱ", "Paused"}
 	case "assignment-held":
 		return badge{"blocked", "Ⅱ", "Assignment held"}
 	case "ci-held":
@@ -74,18 +79,27 @@ func stepStatus(st stepView) badge {
 		}
 		return badge{"blocked", "Ⅱ", "Parked"}
 	case "queued":
+		waiting := false
 		for _, dep := range st.Dependencies {
-			if !dep.Done {
-				return badge{"blocked", "⊘", "Blocked"}
+			if !dep.Exists {
+				return badge{"blocked", "⊘", "Missing prerequisite"}
 			}
+			waiting = waiting || !dep.Done
 		}
-		if len(st.OtherBlockers) > 0 {
+		switch {
+		case len(st.OtherBlockers) > 0:
 			return badge{"blocked", "⊘", "Blocked"}
-		}
-		if st.Kind == "manual" {
+		case waiting:
+			return badge{"neutral", "◷", "Queued · Waiting for prerequisites"}
+		case len(st.CapacityWait) > 0:
+			return badge{"neutral", "◷", "Queued · Waiting for capacity"}
+		case st.Kind == "manual":
 			return badge{"human", "◷", "Needs verification"}
+		case st.WorkerWait != "":
+			return badge{"neutral", "◷", "Queued · Waiting for worker"}
+		default:
+			return badge{"neutral", "○", "Queued"}
 		}
-		return badge{"neutral", "○", "Queued"}
 	case "coding":
 		return badge{"active", "▶", "In progress"}
 	case "review":
@@ -99,7 +113,7 @@ func stepStatus(st stepView) badge {
 	case "done":
 		return badge{"good", "✓", "Done"}
 	default:
-		return badge{"neutral", "?", "Unknown status"}
+		return badge{"blocked", "?", "Unknown status"}
 	}
 }
 
@@ -141,19 +155,34 @@ func project(s ledger.DashboardSnapshot) boardView {
 				if st.Hold != nil && reason == "Held by operator: "+st.Hold.Reason {
 					continue // Already displayed with the hold evidence.
 				}
-				if !strings.HasPrefix(reason, "Waiting for ") {
-					sv.OtherBlockers = append(sv.OtherBlockers, reason)
+				if st.Pause != nil && reason == "Paused by operator: "+st.Pause.Reason {
+					continue // Already displayed with the pause evidence.
 				}
+				// Only known queue gates are routine waits. Don't hide an
+				// unfamiliar blocker just because it starts with "Waiting for".
+				if key, ok := strings.CutPrefix(reason, "Waiting for "); ok && slices.Contains(st.Deps, key) {
+					continue
+				}
+				if st.State == "queued" {
+					switch reason {
+					case "Human review queue full", "Active work limit", "Repository branch limit":
+						sv.CapacityWait = append(sv.CapacityWait, reason)
+						continue
+					}
+				}
+				sv.OtherBlockers = append(sv.OtherBlockers, reason)
 			}
-			if st.State == "queued" && st.Kind == "code" {
-				if st.Assignment == nil && s.AssignmentsRequired != nil && *s.AssignmentsRequired {
-					sv.OtherBlockers = append(sv.OtherBlockers, "Waiting for orchestrator selection")
+			if st.State == "queued" && st.Kind == "code" && len(st.Blockers) == 0 {
+				if st.Assignment == nil && (st.Recovery != nil || s.AssignmentsRequired != nil && *s.AssignmentsRequired) {
+					sv.WorkerWait = "Waiting for orchestrator selection"
 				} else if st.Assignment != nil && busy[st.Assignment.Actor] {
-					sv.OtherBlockers = append(sv.OtherBlockers, "Selected worker is coding another step")
+					sv.WorkerWait = "Selected worker is coding another step"
 				}
 			}
 			sv.Status = stepStatus(sv)
 			switch sv.Status.Tone {
+			case "neutral":
+				v.Queued++
 			case "active":
 				v.Active++
 			case "blocked":
@@ -179,6 +208,7 @@ func describe(e ledger.Event) activityView {
 		"proposed": "Plan proposed", "accepted": "Plan accepted", "approved": "Plan approved",
 		"assigned": "Worker selected", "reassigned": "Worker selection changed", "claimed": "Work claimed",
 		"parked": "Step parked", "safety-held": "Safety hold applied",
+		"paused": "Step paused", "unpaused": "Step unpaused",
 		"hold-assignment": "Assignment suspended", "hold-ci": "CI hold applied", "resume-held": "Held step resumed",
 		"released": "Step released to queue", "reassignment-requested": "Reassignment requested",
 		"submitted": "Patch submitted", "coding": "Changes requested", "reviewed": "Independent review passed",
@@ -199,6 +229,12 @@ func describe(e ledger.Event) activityView {
 		var worker ledger.Assignment
 		if json.Unmarshal([]byte(e.Evidence), &worker) == nil && worker.Actor != "" {
 			a.EvidenceLines = []string{worker.Actor + " · " + worker.Model, worker.Reason}
+			return a
+		}
+	case "paused", "unpaused":
+		var pause ledger.Pause
+		if json.Unmarshal([]byte(e.Evidence), &pause) == nil && pause.Phase != "" && pause.Reason != "" {
+			a.EvidenceLines = []string{"Phase: " + pause.Phase, pause.Reason}
 			return a
 		}
 	case "hold-assignment", "hold-ci", "resume-held":

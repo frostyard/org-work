@@ -31,6 +31,12 @@ const queueHoldUsage = `hold-assignment PLAN KEY EVENT REASON
       Operator only. Verify the task has stopped on the host before holding it.
       Use the latest event ID for KEY from history PLAN. CI rework requires a new head.`
 
+const pauseUsage = `pause PLAN KEY EVENT PHASE SHA_OR_DASH REASON
+  unpause PLAN KEY EVENT REASON
+      Operator only. Verify work has stopped. Use the latest event ID for KEY from history PLAN.
+      PHASE is the current step state. Use - only when there is no submitted SHA.
+      Unpause restores the same phase and binding; use the new paused event ID.`
+
 const usage = `Usage: org-work [--db PATH] COMMAND [ARGS]
 
   propose TITLE EVIDENCE
@@ -40,6 +46,7 @@ const usage = `Usage: org-work [--db PATH] COMMAND [ARGS]
   limits ACTIVE BRANCHES HUMAN         verify-manual PLAN KEY EVIDENCE
   ` + recoverUsage + `
   ` + queueHoldUsage + `
+  ` + pauseUsage + `
   observe PLAN KEY pr|green|merged SHA EVIDENCE
   ci-wake                              require-assignments
   dashboard [--addr HOST:PORT]         (default 0.0.0.0:8080; read-only)
@@ -242,17 +249,22 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			n[i] = v
 		}
 		err = s.SetLimits(ctx, n[0], n[1], n[2])
-	case "hold-assignment", "hold-ci", "resume-held":
-		if cmd == "hold-ci" {
-			if len(args) != 6 && len(args) != 8 {
-				return errors.New(queueHoldUsage)
-			}
-		} else if len(args) != 4 {
-			return errors.New(queueHoldUsage)
+	case "hold-assignment", "hold-ci", "resume-held", "pause", "unpause":
+		help, count := queueHoldUsage, 4
+		switch cmd {
+		case "hold-ci":
+			count = 6
+		case "pause":
+			help, count = pauseUsage, 6
+		case "unpause":
+			help = pauseUsage
+		}
+		if len(args) != count && !(cmd == "hold-ci" && len(args) == 8) {
+			return errors.New(help)
 		}
 		for _, arg := range args {
 			if strings.TrimSpace(arg) == "" {
-				return errors.New(queueHoldUsage)
+				return errors.New(help)
 			}
 		}
 		p, e := positive(args[0])
@@ -262,6 +274,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		event, e := positive(args[2])
 		if e != nil {
 			return e
+		}
+		if cmd == "pause" {
+			sha := args[4]
+			if sha == "-" {
+				sha = ""
+			}
+			err = s.Pause(ctx, p, args[1], event, args[3], sha, args[5])
+			break
+		}
+		if cmd == "unpause" {
+			err = s.Unpause(ctx, p, args[1], event, args[3])
+			break
 		}
 		var sha, pr, fixKey string
 		var fixPlan int64

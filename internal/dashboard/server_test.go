@@ -85,7 +85,7 @@ func TestInitialSnapshotAndEscaping(t *testing.T) {
 	}
 	html := w.Body.String()
 	requireText(t, html, "Customer report delivery", "Quarterly handoff checklist", "Needs approval", "Checks passed", "Ready for human merge",
-		"Satisfied", "Outstanding", `href="#`+stepID(1, "data-contract")+`"`, `href="#`+stepID(1, "sample-export")+`"`, "No prerequisites", "Other blockers", "Repository branch limit",
+		"Satisfied", "Outstanding", `href="#`+stepID(1, "data-contract")+`"`, `href="#`+stepID(1, "sample-export")+`"`, "No prerequisites", "Capacity limits", "Repository branch limit",
 		"No steps recorded", "No worker selected", "Not recorded for this claim", "Actual claimant", "builder-river", "demo/workbench", "Required · an orchestrator", "Documentation checks passed",
 		`href="https://example.org/plans/report/v2"`, `href="https://github.com/demo/report-docs/pull/12"`, "2026 · 14:30:00 UTC", `data-preserve-attr="open"`, `data-init="@get('/events'`,
 		`A &lt;tag data-init=&#34;marker&#34;&gt; &amp; text`, `operator &lt;new&gt;`, `javascript:invalid`)
@@ -193,6 +193,18 @@ func TestStreamRefreshReconnectAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireText(t, readSSE(t, r), "selected-worker", "Worker selected", "Not claimed yet")
+	events, err := writer.History(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Pause(ctx, id, "ship", events[len(events)-1].ID, "queued", "", "Worker unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	paused := readSSE(t, r)
+	requireText(t, paused, "Step paused", "Pause reason</dt><dd>Worker unavailable", "No worker reserved", "Blocked steps</dt><dd>1")
+	if strings.Contains(paused, "Other blockers") {
+		t.Fatal("pause repeated as a separate blocker")
+	}
 	closeFirst()
 	select {
 	case <-released:
@@ -202,8 +214,16 @@ func TestStreamRefreshReconnectAndCancellation(t *testing.T) {
 
 	r, closeSecond := connect()
 	defer closeSecond()
-	requireText(t, readSSE(t, r), "New proposal 🚀", "selected-worker", "<dt>Active work slots</dt><dd>7</dd>")
+	requireText(t, readSSE(t, r), "New proposal 🚀", "selected-worker", "<dt>Active work slots</dt><dd>7</dd>", "Paused phase")
 	requireText(t, readSSE(t, r), `{"feed":"Live"}`)
+	events, err = writer.History(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Unpause(ctx, id, "ship", events[len(events)-1].ID, "Worker available"); err != nil {
+		t.Fatal(err)
+	}
+	requireText(t, readSSE(t, r), "Step unpaused", "Queued steps</dt><dd>1", "Blocked steps</dt><dd>0", "selected-worker")
 }
 
 func TestRefreshKeepsLastGoodSnapshotAndSignalsRecovery(t *testing.T) {

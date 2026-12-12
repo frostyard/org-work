@@ -41,6 +41,12 @@ type Hold struct {
 	FixKey  string `json:"fix_key,omitempty"`
 }
 
+type Pause struct {
+	Phase  string `json:"phase"`
+	Reason string `json:"reason"`
+	Event  int64  `json:"event"`
+}
+
 type Step struct {
 	Plan        int64        `json:"plan"`
 	Key         string       `json:"key"`
@@ -59,6 +65,7 @@ type Step struct {
 	Assignment  *Assignment  `json:"assignment,omitempty"`
 	Recovery    *Recovery    `json:"recovery,omitempty"`
 	Hold        *Hold        `json:"hold,omitempty"`
+	Pause       *Pause       `json:"pause,omitempty"`
 }
 type Limits struct {
 	ID       int `json:"id"`

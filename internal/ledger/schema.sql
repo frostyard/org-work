@@ -134,13 +134,67 @@ BEGIN SELECT RAISE(ABORT,'replacement blocked by operator wait'); END;
 CREATE TRIGGER IF NOT EXISTS wait_unassign BEFORE DELETE ON assignments
 WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=OLD.plan AND key=OLD.key)
 BEGIN SELECT RAISE(ABORT,'unassignment blocked by operator wait'); END;
+-- Pause overlays (rather than replaces) the original binding, including
+-- any CI rework receipt. Never reset a step or retire an actor to pause it.
+CREATE TABLE IF NOT EXISTS pauses (
+  plan INTEGER NOT NULL,
+  key TEXT NOT NULL,
+  snapshot TEXT NOT NULL CHECK(json_valid(snapshot)),
+  PRIMARY KEY(plan,key),
+  FOREIGN KEY(plan,key) REFERENCES steps(plan,key)
+);
 CREATE TRIGGER IF NOT EXISTS wait_event BEFORE INSERT ON events
 WHEN EXISTS (SELECT 1 FROM queue_waits WHERE plan=NEW.plan AND key=NEW.step)
- AND NOT (NEW.actor='operator' AND NEW.action IN ('hold-assignment','hold-ci','resume-held'))
+ AND NOT (NEW.actor='operator' AND (NEW.action IN ('hold-assignment','hold-ci','resume-held') OR
+          (NEW.action IN ('paused','unpaused') AND EXISTS (
+             SELECT 1 FROM queue_waits WHERE plan=NEW.plan AND key=NEW.step AND phase='ci-rework'))))
 BEGIN SELECT RAISE(ABORT,'event blocked by operator wait'); END;
 -- An older broker sees ci, not a busy coder, when claiming another step.
 CREATE TRIGGER IF NOT EXISTS wait_busy BEFORE UPDATE ON steps
 WHEN OLD.state='queued' AND NEW.state='coding' AND EXISTS (
-  SELECT 1 FROM queue_waits JOIN steps USING(plan,key)
-  WHERE phase='ci-rework' AND coder=NEW.coder)
+  SELECT 1 FROM queue_waits JOIN steps USING(plan,key) LEFT JOIN pauses USING(plan,key)
+  WHERE phase='ci-rework' AND snapshot IS NULL AND coder=NEW.coder)
 BEGIN SELECT RAISE(ABORT,'coder busy with CI rework'); END;
+
+-- Fence old writers as well as the current API. The pause event is recorded
+-- just before installing the fence, unpause just after lifting it, under the
+-- same immediate transaction. A stale rework submit must not erase its wait.
+CREATE TRIGGER IF NOT EXISTS pause_step BEFORE UPDATE ON steps
+WHEN EXISTS (SELECT 1 FROM pauses WHERE (plan,key) IN ((OLD.plan,OLD.key),(NEW.plan,NEW.key)))
+BEGIN SELECT RAISE(ABORT,'step blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_step_insert BEFORE INSERT ON steps
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=NEW.plan AND key=NEW.key)
+BEGIN SELECT RAISE(ABORT,'step replacement blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_step_delete BEFORE DELETE ON steps
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=OLD.plan AND key=OLD.key)
+BEGIN SELECT RAISE(ABORT,'step deletion blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_assign BEFORE INSERT ON assignments
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=NEW.plan AND key=NEW.key)
+BEGIN SELECT RAISE(ABORT,'assignment blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_replace BEFORE UPDATE ON assignments
+WHEN EXISTS (SELECT 1 FROM pauses WHERE (plan,key) IN ((OLD.plan,OLD.key),(NEW.plan,NEW.key)))
+BEGIN SELECT RAISE(ABORT,'replacement blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_unassign BEFORE DELETE ON assignments
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=OLD.plan AND key=OLD.key)
+BEGIN SELECT RAISE(ABORT,'unassignment blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_wait_insert BEFORE INSERT ON queue_waits
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=NEW.plan AND key=NEW.key)
+BEGIN SELECT RAISE(ABORT,'wait blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_wait_update BEFORE UPDATE ON queue_waits
+WHEN EXISTS (SELECT 1 FROM pauses WHERE (plan,key) IN ((OLD.plan,OLD.key),(NEW.plan,NEW.key)))
+BEGIN SELECT RAISE(ABORT,'wait update blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_wait_delete BEFORE DELETE ON queue_waits
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=OLD.plan AND key=OLD.key)
+BEGIN SELECT RAISE(ABORT,'wait deletion blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_recovery_insert BEFORE INSERT ON recoveries
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=NEW.plan AND key=NEW.key)
+BEGIN SELECT RAISE(ABORT,'recovery blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_recovery_update BEFORE UPDATE ON recoveries
+WHEN EXISTS (SELECT 1 FROM pauses WHERE (plan,key) IN ((OLD.plan,OLD.key),(NEW.plan,NEW.key)))
+BEGIN SELECT RAISE(ABORT,'recovery update blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_recovery_delete BEFORE DELETE ON recoveries
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=OLD.plan AND key=OLD.key)
+BEGIN SELECT RAISE(ABORT,'recovery deletion blocked by operator pause'); END;
+CREATE TRIGGER IF NOT EXISTS pause_event BEFORE INSERT ON events
+WHEN EXISTS (SELECT 1 FROM pauses WHERE plan=NEW.plan AND key=NEW.step)
+BEGIN SELECT RAISE(ABORT,'event blocked by operator pause'); END;

@@ -23,6 +23,8 @@ positive integer. `SHA` is exactly 40 lowercase hexadecimal characters.
 | `hold-assignment PLAN KEY EVENT REASON` | Same; [operator only](#queue-holds) |
 | `hold-ci PLAN KEY EVENT SHA PR REASON [FIX_PLAN FIX_KEY]` | Same; [operator only](#queue-holds) |
 | `resume-held PLAN KEY EVENT REASON` | Same; [operator only](#queue-holds) |
+| `pause PLAN KEY EVENT PHASE SHA_OR_DASH REASON` | Same; [operator only](#step-pauses) |
+| `unpause PLAN KEY EVENT REASON` | Same; [operator only](#step-pauses) |
 | `board` | `{plans,steps,limits}`; arrays ordered by ID and by `(plan,key)` respectively |
 | `history PLAN` | Event array in increasing event ID order |
 | `ci-wake` | `{wakeAgent,steps}`; every `ci` row in board order, full fields, independent of integration; `false` and `[]` if empty |
@@ -52,12 +54,26 @@ the manifest is inline, not a filename. For example:
 ## Rules
 
 1. Plans move `proposed → accepted → approved → completed`. No steps exist before approval. Every selected ID must be in the required source state. A duplicate ID, bad manifest or wrong state must leave the entire operation's rows and events unchanged. No wildcard or reapproval is available.
-2. `board` reads one snapshot. Each step carries `plan,key,repo,brief,done,deps,kind,state,coder,provider,sha,pr,integration,blockers`. `deps` and `blockers` are arrays; absent integration is `null`; absent [assignment](workers.md), [recovery](#claim-recovery) and [hold](#queue-holds) are omitted. Coder, provider, SHA and PR start null.
-3. Queued rows list `Waiting for KEY` in dependency order for unmet prerequisites. For queued code append, in order, `Human review queue full` at the `ready-for-human` cap, `Active work limit` at the combined `coding/review/reviewed/ci/ci-rework` cap, then `Repository branch limit` at the combined active, `ready-for-human` and `ci-held` cap for that repo. Count across plans. `parked`, `assignment-held` and `ci-held` have nonempty blockers. Other nonqueued states have no blockers. Actor availability is checked separately at selection and claim.
-4. A claim starts eligible code in `coding`. A new head submitted by the bound coder on unheld, unfinished work moves it to `review`, retaining any PR. The same head is a no-op except after rejection or in `ci-rework`, when it must fail. Independent review of that exact SHA with nonblank notes moves to `reviewed` on pass or back to `coding` on rejection.
+2. `board` reads one snapshot. Each step carries `plan,key,repo,brief,done,deps,kind,state,coder,provider,sha,pr,integration,blockers`. `deps` and `blockers` are arrays; absent integration is `null`; absent [assignment](workers.md), [recovery](#claim-recovery), [hold](#queue-holds) and [pause](#step-pauses) are omitted. Coder, provider, SHA and PR start null.
+3. Queued rows list `Waiting for KEY` in dependency order for unmet prerequisites. For queued code append, in order, `Human review queue full` at the `ready-for-human` cap, `Active work limit` at the combined `coding/review/reviewed/ci/ci-rework` cap, then `Repository branch limit` at the combined active, `ready-for-human`, `ci-held` and **submitted** `paused` cap for that repo. Count across plans. `parked`, `assignment-held`, `ci-held` and `paused` have nonempty blockers. Other nonqueued states have no blockers. Actor availability is checked separately at selection and claim.
+4. A claim starts eligible code in `coding`. A new head submitted by the bound coder on unpaused, unheld, unfinished work moves it to `review`, retaining any PR. The same head is a no-op except after rejection or in `ci-rework`, when it must fail. Independent review of that exact SHA with nonblank notes moves to `reviewed` on pass or back to `coding` on rejection.
 5. Observations require nonblank evidence and the current submitted SHA, not a merge commit. `pr` binds `https://github.com/OWNER/REPO/pull/N` in the assigned repo (case-insensitive match, positive decimal N, no leading zero) and moves `reviewed → ci`. Rebinding requires the identical URL. `green` moves `ci → ready-for-human`; only `merged` moves that state to `done`. Integrated observations require the [coordinator](coordinator.md).
 6. Manual verification requires a queued manual step, completed dependencies and nonblank evidence, not a capacity slot. It goes directly to `done`. Completing the last step completes its plan in the same transaction.
 7. State transitions and assignment changes commit with their event. Limits, assignment policy, derived completion and idempotent retries do not add plan events. Repeated `ci-wake` reads neither acknowledge work nor call GitHub.
+
+## Step pauses
+
+A pause suspends a step **in its current phase**, without retiring the worker
+or discarding evidence. This is an [operator CLI decision](../assignment-rollout.md#pause-and-continue-the-same-step),
+not an MCP operation. Both commands require a nonblank `REASON` and the latest
+positive event `id` for **this step** in `history PLAN`. Check the expected
+step event and binding in the same transaction as the change and a single
+`operator` event (`paused` or `unpaused`). A stale or invalid request must
+leave the step and history unchanged.
+
+- `pause` requires approved, managed, non-integrated code in exactly the supplied `PHASE`: assigned `queued`, `coding`, `review`, `reviewed`, `ci` or `ci-rework`. Match the exact current `sha`, using `-` **only** for null. Even `coding` may have a SHA after rejection. No nested pauses or pauses of parked or held work.
+- The board reports `state: "paused"`, nonempty `blockers`, and `pause: {phase,reason,event}`. The strings are the previous phase and operator reason. The integer `event` is the **prior** step event ID supplied to `pause`, not the `paused` event ID. Keep the assignment, claimant, provider, SHA, PR and prior evidence. Release the worker and active slot; count a repository branch only when there is a submitted SHA. The step remains unfinished, cannot advance, and does not appear in `ci-wake`.
+- `unpause` requires the current **`paused` event ID**. Check availability before restoring active work. A conflicting queued assignment for the original worker prevents a return to `coding`. On success remove `pause` and restore the same phase and binding, not a fresh claim, submission or observation. Normal checks still apply: an assigned `queued` step must pass claim gates, `ci` returns to `ci-wake`, and `ci-rework` still requires a different head. This is not `resume-held`, a release from a safety hold or permission to merge.
 
 ## Queue holds
 
@@ -144,10 +160,15 @@ current board and health. `/` and the three embedded assets also accept `HEAD`.
 Unsupported methods on known routes return 405; unknown paths return 404.
 Show up to 24 latest events. A refresh failure retains the last good board and
 signals degraded health; recovery updates health even if the board is unchanged.
+Count routine waits for selection, a busy worker, a prerequisite or capacity
+as queued, not blocked. Show missing prerequisites, unexpected blockers,
+pauses, parks and holds separately from normal waits. A paused step shows
+the phase, prior event and reason, and is not counted as active.
 
 ## Verification and references
 
 - Run `go test ./acceptance ./internal/ledger ./internal/dashboard`. Check batch rollback, two claims racing for one slot, stale heads, wake order, stream reconnect and failure recovery.
 - Check competing recovery and submission, stale event IDs, rejection after submission, both hold types across restart, freed capacity and still-blocked dependents.
+- Exercise pause/unpause across phases and restarts, stale event and head rejection, delayed worker writes, CI wake suppression, retained branch capacity and dashboard wait counts.
 - Rationale: [ADR-0004](../adr/0004-transactional-ledger.md), [ADR-0005](../adr/0005-head-bound-evidence.md), [ADR-0008](../adr/0008-operator-claim-recovery.md).
 - Context: [vision](../design/vision.md), [tracker design](../design/tracker.md), [phase 1](../plans/roadmap.md#phase-1), [claim recovery](../plans/roadmap.md#claim-recovery).

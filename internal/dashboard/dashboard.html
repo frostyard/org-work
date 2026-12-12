@@ -45,6 +45,7 @@
   </header>
   <dl class="metrics" aria-label="Work summary">
     <div class="metric"><dt><span class="metric-icon neutral" aria-hidden="true">◇</span> Proposed plans</dt><dd>{{.NewPlans}}</dd></div>
+    <div class="metric"><dt><span class="metric-icon neutral" aria-hidden="true">◷</span> Queued steps</dt><dd>{{.Queued}}</dd></div>
     <div class="metric"><dt><span class="metric-icon active" aria-hidden="true">▶</span> Active steps</dt><dd>{{.Active}}</dd></div>
     <div class="metric"><dt><span class="metric-icon blocked" aria-hidden="true">⊘</span> Blocked steps</dt><dd>{{.Blocked}}</dd></div>
     <div class="metric"><dt><span class="metric-icon human" aria-hidden="true">◷</span> Needs a human</dt><dd>{{.Human}}<small>Approvals, verification &amp; merges</small></dd></div>
@@ -71,6 +72,13 @@
             <div class="step-head"><div><h4>{{.Key}}</h4><p class="repo">{{.Repo}} <span aria-hidden="true">·</span> {{if eq .Kind "manual"}}Manual step{{else}}Code step{{end}}</p></div>{{template "badge" .Status}}</div>
             <p class="brief">{{.Brief}}</p>
             {{if eq .State "parked"}}<p class="blockers">Dispatch disabled · No active work slot used{{if and .Recovery (eq .Recovery.Action "safety-hold")}} · Cannot be released or reassigned{{end}}</p>{{end}}
+            {{with .Pause}}
+            <p class="blockers">Dispatch disabled · No worker reserved · No active work slot used{{if $step.SHA}} · Repository branch retained{{end}}</p>
+            <dl class="fields">
+              <div><dt>Paused phase</dt><dd>{{.Phase}} · Prior event {{.Event}}</dd></div>
+              <div><dt>Pause reason</dt><dd>{{.Reason}}</dd></div>
+            </dl>
+            {{end}}
             {{with .Hold}}
             {{if eq $step.State "assignment-held"}}<p class="blockers">Dispatch disabled · No worker reserved</p>{{else if eq $step.State "ci-held"}}<p class="blockers">No active work slot used · Repository branch retained</p>{{end}}
             <dl class="fields">
@@ -94,20 +102,22 @@
             <ul class="dependencies" aria-label="Prerequisites">
               {{range .Dependencies}}
               <li>
-                <span class="dep {{if .Done}}good{{else}}blocked{{end}}">{{if .Done}}<span aria-hidden="true">✓</span> Satisfied{{else}}<span aria-hidden="true">◷</span> {{if .Exists}}Outstanding{{else}}Missing step{{end}}{{end}}</span>
+                <span class="dep {{if .Done}}good{{else if .Exists}}neutral{{else}}blocked{{end}}">{{if .Done}}<span aria-hidden="true">✓</span> Satisfied{{else}}<span aria-hidden="true">◷</span> {{if .Exists}}Outstanding{{else}}Missing step{{end}}{{end}}</span>
                 {{if .Exists}}<a href="#{{stepID $step.Plan .Key}}">{{.Key}}</a>{{else}}<span>{{.Key}}</span>{{end}}
                 <span class="direction"><span aria-hidden="true">→</span> <span class="sr-only">is a prerequisite for</span> this step</span>
               </li>
               {{end}}
             </ul>
             {{else}}<p class="independent"><span aria-hidden="true">↳</span> No prerequisites</p>{{end}}
+            {{if .CapacityWait}}<div class="queue-wait"><strong>Capacity limits</strong><ul>{{range .CapacityWait}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+            {{with .WorkerWait}}<p class="queue-wait">{{.}}</p>{{end}}
             {{if .OtherBlockers}}<div class="blockers"><strong>Other blockers</strong><ul>{{range .OtherBlockers}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
             <details class="step-notes" id="{{stepID .Plan .Key}}-notes" data-preserve-attr="open">
               <summary>Completion criteria, worker &amp; delivery</summary>
               <dl class="fields">
                 <div><dt>Completion criteria</dt><dd>{{.Done}}</dd></div>
                 <div><dt>Selected worker</dt><dd>{{if .Assignment}}{{with .Assignment}}<strong>{{.Actor}}</strong> · {{.Provider}}<br>Model: <code>{{.Model}}</code><br>Selected by {{.AssignedBy}} — {{.Reason}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if .Coder}}Not recorded for this claim{{else if or (eq .State "queued") (eq .State "parked")}}No worker selected{{else}}Not recorded{{end}}</dd></div>
-                <div><dt>Actual claimant</dt><dd>{{if .Coder}}<strong>{{.Coder}}</strong> {{with .Provider}}· {{.}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if eq .State "parked"}}No active claim{{else if or (eq .State "queued") (eq .State "assignment-held")}}Not claimed yet{{else}}Unknown · not recorded{{end}}</dd></div>
+                <div><dt>Actual claimant</dt><dd>{{if .Coder}}<strong>{{.Coder}}</strong> {{with .Provider}}· {{.}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if eq .State "parked"}}No active claim{{else if or (eq .State "queued") (eq .State "assignment-held") (and .Pause (eq .Pause.Phase "queued"))}}Not claimed yet{{else}}Unknown · not recorded{{end}}</dd></div>
                 {{if not .Hold}}
                 {{with .SHA}}<div><dt>Submitted commit</dt><dd><code>{{.}}</code></dd></div>{{end}}
                 {{with .PR}}<div><dt>Pull request</dt><dd>{{template "reference" .}}</dd></div>{{end}}

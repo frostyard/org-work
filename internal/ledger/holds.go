@@ -64,15 +64,9 @@ func (s *Store) QueueHold(ctx context.Context, p int64, k string, event int64, a
 		if err := checkIdentity(st, a.Actor, a.Provider, a.Model); err != nil {
 			return err
 		}
-		var last Event
-		err := tx.QueryRowContext(ctx, `SELECT e.id,e.action,e.actor,e.evidence FROM events e
-			JOIN plans p ON p.id=e.plan WHERE e.plan=? AND e.step=? AND p.state='approved'
-			ORDER BY e.id DESC LIMIT 1`, p, k).Scan(&last.ID, &last.Action, &last.Actor, &last.Evidence)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		last, err := operatorTransition(ctx, tx, st, event)
+		if err != nil {
 			return err
-		}
-		if last.ID != event {
-			return errors.New("expected latest step event on approved plan")
 		}
 		w := waitEvidence{Hold: Hold{reason, fixPlan, fixKey}, PreviousEvent: event, Assignment: *a, SHA: sha, PR: pr}
 		var phase string

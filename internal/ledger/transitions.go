@@ -21,6 +21,9 @@ func equalValue(a, b *string) bool {
 }
 func (s *Store) stepTx(ctx context.Context, p int64, k string, f func(*sql.Tx, Step) error) error {
 	return s.withStep(ctx, p, k, func(tx *sql.Tx, st Step) error {
+		if st.Pause != nil {
+			return errors.New("step paused by operator")
+		}
 		if st.State == "assignment-held" || st.State == "ci-held" {
 			return errors.New("step held by operator")
 		}
