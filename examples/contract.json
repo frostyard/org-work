@@ -1,0 +1,5 @@
+[
+  {"key":"build","repo":"example/library","brief":"Publish the v2 contract","done":"contract.txt contains v2 and a newline","deps":[],"integration":{"head":"contract-v2","base":"main","check":"contract","artifact":"contract-proof","path":"contract.txt","content":"v2\n","label":"ready-for-human"}},
+  {"key":"tag","repo":"example/library","brief":"Tag the verified release","done":"Release tag resolves","deps":["build"],"kind":"manual"},
+  {"key":"consume","repo":"example/app","brief":"Use the release","done":"Consumer tests pass","deps":["tag"]}
+]

@@ -1,10 +1,8 @@
-# Tool pins for this repository (frostyard core ADR-0043). Every tool the gates
-# invoke is listed; mise.lock carries the checksums. `mise install` provisions
-# the same versions locally and in CI.
+# Local and CI gates use the same versions and archive checksums (ADR-0043).
 [settings]
 lockfile = true
 
 [tools]
-# The template gate (make verify) runs scripts/check-template.mjs and the Node
-# tests. Node 24 LTS.
+go = "1.27.5"
 node = "24.22.2"
+python = "3.14.11"

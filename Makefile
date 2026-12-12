@@ -1,12 +1,18 @@
-NODE_MAJOR := $(shell node -p "process.versions.node.split('.')[0]" 2>/dev/null)
+# The acceptance harness and Pine fixtures also spawn go build.
+export CGO_ENABLED := 0
 
-.PHONY: verify check ci changelog-check
+.PHONY: verify check ci build changelog-check
 
-verify:
-	@if ! command -v node >/dev/null 2>&1; then echo "FAIL: make verify requires Node.js 22 or later and make; run: mise install"; exit 1; fi
-	@if [ "$(NODE_MAJOR)" = "" ] || [ "$(NODE_MAJOR)" -lt 22 ]; then echo "FAIL: make verify requires Node.js 22 or later and make (found: $$(node --version 2>/dev/null || echo missing)); run: mise install"; exit 1; fi
+verify: build
+	@node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' || { echo 'FAIL: Node.js 24 or later required; run: mise install'; exit 1; }
 	node scripts/check-template.mjs
 	node --test test/*.test.mjs
+	go test -count=1 ./...
+	node --test pine/*.test.*
+	python3 -B -m unittest discover -s pine
+
+build:
+	go build -trimpath -o bin/ ./cmd/...
 
 check: verify
 

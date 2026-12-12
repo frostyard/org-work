@@ -1,0 +1,196 @@
+package ledger
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+const stepColumns = `plan,key,repo,brief,done,deps,kind,state,coder,provider,sha,pr,integration`
+
+const assignedSteps = `SELECT ` + stepColumns + `,selection FROM steps LEFT JOIN assignments USING(plan,key)`
+
+type scanner interface{ Scan(...any) error }
+
+func scanStep(row scanner) (Step, error) {
+	var st Step
+	var deps string
+	var config, selection *string
+	err := row.Scan(&st.Plan, &st.Key, &st.Repo, &st.Brief, &st.Done, &deps, &st.Kind, &st.State, &st.Coder, &st.Provider, &st.SHA, &st.PR, &config, &selection)
+	if err != nil {
+		return Step{}, err
+	}
+	if err = json.Unmarshal([]byte(deps), &st.Deps); err != nil {
+		return Step{}, err
+	}
+	if config != nil {
+		if err = json.Unmarshal([]byte(*config), &st.Integration); err != nil {
+			return Step{}, err
+		}
+	}
+	if selection != nil {
+		var a Assignment
+		if err = json.Unmarshal([]byte(*selection), &a); err != nil {
+			return Step{}, err
+		}
+		st.Assignment = &a
+	}
+	st.Blockers = []string{}
+	return st, nil
+}
+func readStep(ctx context.Context, tx *sql.Tx, p int64, k string) (Step, error) {
+	st, err := scanStep(tx.QueryRowContext(ctx, assignedSteps+` WHERE plan=? AND key=?`, p, k))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Step{}, fmt.Errorf("unknown step %d/%s", p, k)
+	}
+	return st, err
+}
+func readLimits(ctx context.Context, tx *sql.Tx) (Limits, error) {
+	var l Limits
+	err := tx.QueryRowContext(ctx, `SELECT id,active,branches,human FROM limits WHERE id=1`).Scan(&l.ID, &l.Active, &l.Branches, &l.Human)
+	return l, err
+}
+
+type stepID struct {
+	plan int64
+	key  string
+}
+
+// gates is built from one consistent snapshot. Both board reporting and the
+// authoritative claim check use the same ordering and counting rules.
+type gates struct {
+	limits        Limits
+	done          map[stepID]bool
+	coding        map[string]bool
+	branches      map[string]int
+	human, active int
+}
+
+func newGates(l Limits) *gates {
+	return &gates{limits: l, done: make(map[stepID]bool), coding: make(map[string]bool), branches: make(map[string]int)}
+}
+func (g *gates) add(p int64, key, repo, state string, coder *string) {
+	switch state {
+	case "done":
+		g.done[stepID{p, key}] = true
+	case "queued":
+	case "ready-for-human":
+		g.human++
+		g.branches[repo]++
+	default:
+		g.active++
+		g.branches[repo]++
+		if state == "coding" && coder != nil {
+			g.coding[*coder] = true
+		}
+	}
+}
+func (g *gates) blockers(st Step) []string {
+	out := []string{}
+	if st.State != "queued" {
+		return out
+	}
+	for _, k := range st.Deps {
+		if !g.done[stepID{st.Plan, k}] {
+			out = append(out, "Waiting for "+k)
+		}
+	}
+	if st.Kind != "code" {
+		return out
+	}
+	if g.human >= g.limits.Human {
+		out = append(out, "Human review queue full")
+	}
+	if g.active >= g.limits.Active {
+		out = append(out, "Active work limit")
+	}
+	if g.branches[st.Repo] >= g.limits.Branches {
+		out = append(out, "Repository branch limit")
+	}
+	return out
+}
+func readGates(ctx context.Context, tx *sql.Tx) (*gates, error) {
+	l, err := readLimits(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	g := newGates(l)
+	rows, err := tx.QueryContext(ctx, `SELECT plan,key,repo,state,coder FROM steps WHERE state!='queued'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p int64
+		var k, repo, state string
+		var coder *string
+		if err = rows.Scan(&p, &k, &repo, &state, &coder); err != nil {
+			return nil, err
+		}
+		g.add(p, k, repo, state, coder)
+	}
+	return g, rows.Err()
+}
+func (s *Store) Board(ctx context.Context) (Board, error) {
+	b := Board{Plans: []Plan{}, Steps: []Step{}}
+	if err := s.transaction(ctx, true, func(tx *sql.Tx) error { return readBoard(ctx, tx, &b) }); err != nil {
+		return Board{}, err
+	}
+	return b, nil
+}
+
+func readBoard(ctx context.Context, tx *sql.Tx, b *Board) error {
+	l, err := readLimits(ctx, tx)
+	if err != nil {
+		return err
+	}
+	b.Limits = l
+	g := newGates(l)
+	plans, err := tx.QueryContext(ctx, `SELECT id,title,evidence,state,revision FROM plans ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	defer plans.Close()
+	for plans.Next() {
+		var p Plan
+		if err = plans.Scan(&p.ID, &p.Title, &p.Evidence, &p.State, &p.Revision); err != nil {
+			return err
+		}
+		b.Plans = append(b.Plans, p)
+	}
+	if err = plans.Err(); err != nil {
+		return err
+	}
+	// A mode=ro observer may open an existing ledger before any writer
+	// migrates it. Detect its schema inside the same snapshot as the rows.
+	var hasAssignments bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='assignments')`).Scan(&hasAssignments); err != nil {
+		return err
+	}
+	query := assignedSteps
+	if !hasAssignments {
+		query = `SELECT ` + stepColumns + `,NULL FROM steps`
+	}
+	rows, err := tx.QueryContext(ctx, query+` ORDER BY plan,key`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		st, err := scanStep(rows)
+		if err != nil {
+			return err
+		}
+		g.add(st.Plan, st.Key, st.Repo, st.State, st.Coder)
+		b.Steps = append(b.Steps, st)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for i := range b.Steps {
+		b.Steps[i].Blockers = g.blockers(b.Steps[i])
+	}
+	return nil
+}

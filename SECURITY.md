@@ -1,24 +1,18 @@
-# Security Policy
+# Security policy
 
 ## Supported versions
 
-This template has no releases. Only the `main` branch gets fixes.
-
-A repository made from this template must replace this section with its own
-release policy.
+Only the current `main` branch receives fixes. There are no supported release branches yet.
 
 ## Reporting a vulnerability
 
-Use GitHub private vulnerability reporting:
-https://github.com/bketelsen/agentic-template/security
+Contact a Frostyard organization owner or a repository administrator privately. If GitHub offers **Report a vulnerability** on the [Security tab](https://github.com/frostyard/org-work/security), that is also a private reporting route. Do not put vulnerability details or live evidence in public issues or pull requests.
 
-Open the Security tab and click **Report a vulnerability**.
+Include the affected commit, operating system, role, impact and a minimal reproduction using a synthetic ledger. Never send credentials, access tokens, signed URLs, live ledgers or unredacted logs. If a credential was exposed, revoke it through its provider before sharing a report.
 
-Do not open a public issue with the details of a vulnerability. Do not post
-credentials in an issue, a pull request or a discussion.
+## Deployment boundaries
 
-## What to include
-
-- The affected commit.
-- The impact: what an attacker can do.
-- The steps to reproduce it.
+- Treat the ledger and its backups as sensitive. Use a private directory and restrict operator access. A role-scoped server does not protect a ledger from direct filesystem writes. Unix socket access conveys that endpoint's capabilities.
+- The dashboard is an anonymous HTTP reader, not an authenticated operator console. Its default listener is `0.0.0.0:8080`; pass `--addr 127.0.0.1:8080` for a local-only view.
+- The coordinator and optional label helper can change GitHub state. Use a deployment-controlled identity, an explicit repository scope and a trusted executable. The hint reader needs no GitHub credentials.
+- Inspect the exact revision and corresponding manifest before approval. The operator CLI validates their shape locally; it does not fetch and compare the Markdown.

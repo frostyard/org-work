@@ -38,6 +38,66 @@
       "why": "governance: the vendored risk-path validator and matcher, and README checker"
     },
     {
+      "glob": ".github/dependabot.yml",
+      "level": "L2",
+      "why": "supply chain: dependency update coverage and grouping"
+    },
+    {
+      "glob": "go.{mod,sum}",
+      "level": "L1",
+      "why": "supply chain: Go module selection and integrity checksums"
+    },
+    {
+      "glob": "cmd/org-work/**",
+      "level": "L1",
+      "why": "auth: operator approvals, observations and role selection"
+    },
+    {
+      "glob": "cmd/org-work-broker/**",
+      "level": "L1",
+      "why": "auth: local socket access and the identity of each child process"
+    },
+    {
+      "glob": "cmd/org-work-hints/**",
+      "level": "L2",
+      "why": "publication: read-only handoff data projected from the ledger"
+    },
+    {
+      "glob": "internal/ledger/**",
+      "level": "L1",
+      "why": "governance: durable approvals, assignments, transitions and schema migrations"
+    },
+    {
+      "glob": "internal/mcp/**",
+      "level": "L1",
+      "why": "auth: role-scoped tool access and actor identity"
+    },
+    {
+      "glob": "internal/coordinator/**",
+      "level": "L1",
+      "why": "governance: GitHub evidence and reconciliation of review, CI and merge state"
+    },
+    {
+      "glob": "internal/dashboard/**",
+      "level": "L2",
+      "why": "publication: ledger details exposed over HTTP"
+    },
+    {
+      "glob": "internal/dashboard/assets/*.js",
+      "level": "L1",
+      "why": "supply chain: vendored JavaScript served to browsers"
+    },
+    {
+      "glob": "pine/**",
+      "level": "L1",
+      "why": "auth: handoff validation, broker configuration and GitHub label writes"
+    },
+    {
+      "glob": "acceptance/**",
+      "level": "L2",
+      "why": "governance: external checks of authorization, recovery and transition rules"
+    },
+    {
       "glob": "mise.toml",
       "level": "L1",
       "why": "supply chain: the tool pins that CI installs"

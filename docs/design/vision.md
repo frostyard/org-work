@@ -2,26 +2,34 @@
 
 Status: Draft
 
-<!-- Replace the prompts with a short account in plain language. Ground the
-draft in user workflows, the repository's purpose, and accepted decisions.
-For a product in a suite, link the shared vision and explain this product's
-part. Ask the product owner about consequential gaps before marking it approved. -->
-
 ## Who it serves
 
-Who uses this product, in what setting, and what are they trying to get done?
+A maintainer coordinating changes across repositories needs to know what was
+approved, which steps can start, and which pull requests still need a human.
+Implementers and independent reviewers need to recover that same context
+without relying on a particular conversation or agent host.
 
 ## What they should be able to do
 
-Describe the experience in a few sentences. What should someone be able to
-rely on? If another product is a reference, say which qualities matter here.
+Consider a library change followed by a manual release and a consumer update.
+The maintainer should be able to accept the idea without starting work, then
+approve a specific revision and all three steps together. The consumer should
+remain blocked until someone records the release evidence. If the library
+patch changes, a reviewer should see the new head rather than inherit a pass
+for the previous one. A fresh process should be able to explain each wait.
 
 ## Scope
 
-Which needs belong here? Which have we deliberately left to other products?
-Distinguish agreed boundaries from questions that still need an owner decision.
+Org-work tracks authorization, dependencies, worker bindings, review and
+delivery evidence. A dashboard and notifications offer other views of the
+same work. People decide what to approve, verify manual steps and merge.
+The host supplies models, checkouts, access controls and any scheduling.
+Org-work does not execute briefs, authenticate people from actor names or
+judge whether a manifest captures the intent of a plan.
 
 ## References
 
-Link the evidence and decisions behind this vision. After approval, record
-the date and link the approval here. Keep the current vision in this file.
+- Example: [library, release and consumer manifest](../../examples/contract.json).
+- Rationale: [ADR-0004](../adr/0004-transactional-ledger.md), [ADR-0005](../adr/0005-head-bound-evidence.md).
+- Design and contracts: [tracker](tracker.md), [tracker spec](../specs/tracker.md), [coordinator spec](../specs/coordinator.md).
+- Built in: [roadmap, phases 1–2](../plans/roadmap.md#phase-1).

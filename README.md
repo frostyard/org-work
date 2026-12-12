@@ -1,60 +1,71 @@
-<!-- readme-kind: org -->
-# agentic-template
+<!-- readme-kind: tool -->
+# org-work
 
-A GitHub template for repositories that LLM agents build and maintain, for maintainers and teams who want reliable, reviewable agent work. It provides no application code; it provides portable agent instructions, a documentation structure with templates, a verify gate, and a starting point for skills.
+A local work ledger for maintainers who coordinate coding agents across repositories. Approve a specific plan, see what can start, and recover unfinished work without reconstructing a chat session.
 
-**Status:** in production. New repositories copy it from `main`; it has no versioned releases.
+**Status:** pre-release. Build from source; no packaged release yet.
 
-**Documentation:** [docs/README.md](docs/README.md)
+**Documentation:** [Guides, contracts, decisions and roadmap](docs/README.md)
 
-## What is here
+## What it does
 
-| Path | What it is |
-| --- | --- |
-| `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md` | Canonical agent instructions and tool-facing symlinks |
-| `.agents/skills/`, `.claude/skills` | Canonical shared skills and the Claude skills symlink |
-| `docs/` | ADRs, designs, specs, plans and documentation indexes |
-| `Makefile` | The verify, check and CI gate |
-| `mise.toml`, `mise.lock` | Pinned tool versions |
-| `scripts/` | Template and corrections validation scripts |
-| `test/` | Node.js fixtures and gate tests |
-| `.memory/` | The corrections inbox: 1 file per record in `.memory/corrections/` |
-| `.github/` | Risk paths, dependabot settings, pull request guidance and workflows |
-| `LICENSE`, `SECURITY.md` | License text and private vulnerability reporting |
+A proposal is not permission to implement it. A human approves a pinned revision and its steps; the ledger enforces dependencies, capacity and worker identity. An independent reviewer passes or rejects one exact commit. When that commit changes, the review must happen again. A green check is not a merge.
+
+- `org-work` provides the operator CLI, role-scoped Model Context Protocol (MCP) servers, optional GitHub reconciliation, a CI polling command and a live read-only dashboard.
+- `org-work-broker` connects Unix clients to fixed role identities over local sockets.
+- `org-work-hints` projects pending review and human handoffs for an event source such as [Pine](pine/README.md).
+
+The host supplies models, working copies, credentials and scheduling. The ledger uses SQLite through `modernc.org/sqlite`; no database service or C compiler is needed for normal builds. The tracker never merges a PR.
+
+## Install
+
+On Linux or macOS, from a clone with symlinks enabled, install Make and [mise](https://mise.jdx.dev/). Review the [tool pins](mise.toml) before trusting them. With mise active:
+
+```sh
+mise install --locked
+make build
+bin/org-work --help
+```
+
+For the main command alone, use the Go version in [go.mod](go.mod) and run `CGO_ENABLED=0 go build -trimpath -o bin/org-work ./cmd/org-work`.
 
 ## Use
 
-1. Click **Use this template** on GitHub, or run `gh repo create myproject --template bketelsen/agentic-template`.
-2. In `AGENTS.md`, replace the title and intro, then fill in the commented placeholder sections as the project takes shape. Put project checks behind `make verify` in the `Makefile`; CI runs the gate.
-3. Set the dates in `docs/adr/0001`, `0002` and `0003` to today; these ADRs are pre-accepted because this template implements them.
-4. Set the copyright holder and year in `LICENSE`. Keep MIT unless the project inherits GPL-3.0.
-5. Replace the repository URL and supported-versions section in `SECURITY.md` with your own values.
-6. Add a `.github/dependabot.yml` entry for each package ecosystem that the project adds: `gomod`, `npm`, `cargo`, `docker`. Give each entry 1 group with `patterns: ["*"]` and no `applies-to`, and a `schedule` of only `interval: "monthly"`, like the `github-actions` entry (core [ADR-0075](https://github.com/frostyard/core/blob/main/docs/adr/0075-batch-routine-pull-requests.md), [ADR-0089](https://github.com/frostyard/core/blob/main/docs/adr/0089-run-dependabot-version-updates-monthly-in-one-entry-per-ecosystem.md)). An ecosystem with manifests in several directories gets 1 entry with a `directories:` list, not 1 entry for each directory.
-7. For a released Go project, add `.svu.yml` and a `bump` target that runs `svu next`; use the Go and golangci-lint versions of core's `frostyard-go-repo` skill.
-8. For a user-facing tool, add a `site/` documentation site (core [ADR-0070](https://github.com/frostyard/core/blob/main/docs/adr/0070-build-tool-docs-sites-with-materialx-on-github-pages.md)).
-9. Write the first real ADR, `0004`, for the first significant choice — language, framework or storage — and continue for later choices.
-10. Write `README.md` for the new project from core's [frostyard-readme skill](https://github.com/frostyard/core/blob/main/.agents/skills/frostyard-readme/SKILL.md) and [core ADR-0072](https://github.com/frostyard/core/blob/main/docs/adr/0072-write-every-readme-to-one-standard.md). Run its checker, `check-readme.mjs`, until it prints `ok`. Update [docs/design/agent-ready-repository.md](docs/design/agent-ready-repository.md) when the project changes its structure.
-11. Draft the [product vision](docs/design/vision.md) from existing evidence. Bring open questions to the product owner and record their approval before treating the draft as product direction. Link the approved vision from the project README.
-12. Complete the repository admin steps for the labels, ruleset, private vulnerability reporting and risk paths in [docs/new-repository.md](docs/new-repository.md).
+Try a disposable library, release and consumer plan. This example creates local rows only. The example revision illustrates the required URL format; the CLI does not fetch or compare its contents. Use a real immutable revision and its matching manifest for actual work.
 
-The full checklist is core's [repository baseline spec](https://github.com/frostyard/core/blob/main/docs/specs/repository-baseline.md).
+```sh
+state=$(mktemp -d)
+db="$state/demo.sqlite3"
+bin/org-work --db "$db" propose 'Publish v2' 'Library and consumer need the same contract'
+bin/org-work --db "$db" accept 1
+bin/org-work --db "$db" approve 1 https://github.com/example/library/blob/0123456789abcdef0123456789abcdef01234567/docs/plan.md examples/contract.json
+bin/org-work --db "$db" board
+bin/org-work --db "$db" history 1
+bin/org-work --db "$db" dashboard --addr 127.0.0.1:8080
+```
 
-## How it works
+Open [the dashboard](http://127.0.0.1:8080/) and follow the dependency links. Only the library step has no prerequisites. Stop the dashboard with Ctrl+C. The manual release step requires evidence before the consumer can start.
 
-The template makes agents use one canonical instruction surface, category-based documentation, reusable templates and skills, two-way cross-links, live conventions and a verify gate. It keeps the mechanism in `AGENTS.md`, docs and code, so each agent sees the same repository. For the full design, read [agent-ready repository](docs/design/agent-ready-repository.md).
+Always put `--db` before the command. Without it, commands use `~/.local/state/org-work/pilot.sqlite3`. Acceptance records intent without creating steps. `approve-batch` imports an explicit list of accepted plans atomically. See the [operator contract](docs/specs/tracker.md) for the format and transitions.
+
+For a read-only MCP client, use `bin/org-work --db /absolute/path/to/ledger.sqlite3 mcp --role observer` with an existing ledger. For named implementers, follow the [assignment guide](docs/assignment-rollout.md). The [GitHub coordinator](docs/specs/coordinator.md) verifies PR, check, artifact and human merge evidence for opted-in steps. Use the operator evidence path for other steps.
+
+## Privacy
+
+Keep ledgers, credentials and real worker configurations outside the checkout. **The dashboard has no authentication.** Its default address is `0.0.0.0:8080`; use the explicit loopback address above for a private preview. Anyone who can reach the listener can see plan evidence and activity. MCP roles limit exposed operations, not what a user with direct database access can do.
 
 ## Develop
 
 ```sh
-mise install
-make ci
+make verify
+make ci BASE=origin/main
 ```
 
-`make verify` needs only Node.js 22 or later and `make`; it uses no package manager and no third-party dependency. Clone with `core.symlinks=true` on Windows.
+These checks build all commands and exercise the Go, Node and Python suites, documentation links and repository gates. Tests use disposable ledgers, synthetic identities and fake GitHub responses. They need no live agent, GitHub login or deployed database. Dependency downloads may require network access.
 
 ## Where to go next
 
-- [AGENTS.md](AGENTS.md): the rules for agents and contributors.
-- [docs/README.md](docs/README.md): the index of decisions, designs, specs and plans.
-- [SECURITY.md](SECURITY.md): report a vulnerability privately.
-- [LICENSE](LICENSE): MIT.
+- [Contributor instructions](AGENTS.md) and [documentation index](docs/README.md)
+- [Original specification](docs/PORTING.md) and [implementation map](docs/implementation-interfaces.md)
+- [Unix broker](cmd/org-work-broker/README.md) and [dashboard demo and asset credits](docs/dashboard.md)
+- [Security policy](SECURITY.md) and [MIT license](LICENSE)

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Work overview · org-work</title>
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script type="module" src="/assets/datastar-v1.0.5.js"></script>
+</head>
+<body>
+  <a class="skip" href="#work">Skip to work overview</a>
+  <aside class="rail" aria-label="Dashboard sidebar">
+    <a class="brand" href="#top"><span class="mark" aria-hidden="true">▦</span> org-work</a>
+    <p class="rail-label">Workspace</p>
+    <nav aria-label="Dashboard sections">
+      <a class="nav-overview" href="#work"><span aria-hidden="true">▤</span> Overview</a>
+      <a href="#plans"><span aria-hidden="true">▱</span> Plans</a>
+      <a href="#activity"><span aria-hidden="true">◷</span> Activity</a>
+    </nav>
+    <p class="rail-footer">LEDGER MONITOR <small>Read-only workspace</small></p>
+  </aside>
+  <div class="shell" id="top">
+    <header class="topbar">
+      <div class="topline"><span>Workspace</span><span aria-hidden="true"> / </span><strong>Work overview</strong></div>
+      <div class="feed" role="status" data-signals:feed="'Connecting…'"
+           data-class:is-live="$feed === 'Live'"
+           data-on:datastar-fetch__document="if (['retrying', 'error', 'finished', 'retries-failed'].includes(evt.detail.type)) $feed = 'Disconnected · showing last snapshot'"
+           data-init="@get('/events', {retry: 'always', retryMaxWait: 8000, retryMaxCount: Infinity, openWhenHidden: true, payload: {}})">
+        <span aria-hidden="true" class="dot"></span><span data-text="$feed">Snapshot</span>
+      </div>
+    </header>
+    {{template "work" .}}
+  </div>
+</body>
+</html>
+
+{{define "badge"}}<span class="badge {{.Tone}}"><span aria-hidden="true">{{.Icon}}</span> {{.Label}}</span>{{end}}
+{{define "reference"}}{{if webURL .}}<a href="{{.}}" rel="noreferrer">{{.}}</a>{{else}}{{.}}{{end}}{{end}}
+{{define "work"}}
+<main id="work" tabindex="-1">
+  <header class="hero">
+    <p class="eyebrow">OPERATIONS / WORKBOARD</p>
+    <h1>Work overview</h1>
+    <p>See what’s moving, what’s blocked, and where a person needs to step in.</p>
+  </header>
+  <dl class="metrics" aria-label="Work summary">
+    <div class="metric"><dt><span class="metric-icon neutral" aria-hidden="true">◇</span> Proposed plans</dt><dd>{{.NewPlans}}</dd></div>
+    <div class="metric"><dt><span class="metric-icon active" aria-hidden="true">▶</span> Active steps</dt><dd>{{.Active}}</dd></div>
+    <div class="metric"><dt><span class="metric-icon blocked" aria-hidden="true">⊘</span> Blocked steps</dt><dd>{{.Blocked}}</dd></div>
+    <div class="metric"><dt><span class="metric-icon human" aria-hidden="true">◷</span> Needs a human</dt><dd>{{.Human}}<small>Approvals, verification &amp; merges</small></dd></div>
+    <div class="metric"><dt><span class="metric-icon good" aria-hidden="true">✓</span> Finished steps</dt><dd>{{.Complete}}</dd></div>
+  </dl>
+  <div class="columns">
+    <section id="plans" aria-labelledby="plans-heading">
+      <header class="section-head"><div><h2 id="plans-heading">Plans &amp; dependencies</h2><p>Follow prerequisite links to the steps that unlock work.</p></div><span class="count">{{len .Plans}} total</span></header>
+      {{range .Plans}}
+      <article class="panel plan" id="{{planID .ID}}" aria-labelledby="plan-title-{{.ID}}" tabindex="-1">
+        <header class="plan-head">
+          <div><p class="eyebrow">PLAN {{.ID}}{{if .Steps}} · {{.Done}} / {{len .Steps}} STEPS DONE{{end}}</p><h3 id="plan-title-{{.ID}}">{{.Title}}</h3></div>
+          {{template "badge" .Status}}
+        </header>
+        <details class="plan-notes" id="plan-notes-{{.ID}}" data-preserve-attr="open">
+          <summary>Evidence &amp; pinned revision</summary>
+          <dl class="fields"><div><dt>Evidence</dt><dd>{{template "reference" .Evidence}}</dd></div>
+          <div><dt>Pinned revision</dt><dd>{{with .Revision}}{{template "reference" .}}{{else}}Not pinned{{end}}</dd></div></dl>
+        </details>
+        {{if .Steps}}
+        <ul class="steps" aria-label="Plan steps">
+          {{range .Steps}}{{$step := .}}
+          <li class="step" id="{{stepID .Plan .Key}}" tabindex="-1">
+            <div class="step-head"><div><h4>{{.Key}}</h4><p class="repo">{{.Repo}} <span aria-hidden="true">·</span> {{if eq .Kind "manual"}}Manual step{{else}}Code step{{end}}</p></div>{{template "badge" .Status}}</div>
+            <p class="brief">{{.Brief}}</p>
+            {{if .Dependencies}}
+            <ul class="dependencies" aria-label="Prerequisites">
+              {{range .Dependencies}}
+              <li>
+                <span class="dep {{if .Done}}good{{else}}blocked{{end}}">{{if .Done}}<span aria-hidden="true">✓</span> Satisfied{{else}}<span aria-hidden="true">◷</span> {{if .Exists}}Outstanding{{else}}Missing step{{end}}{{end}}</span>
+                {{if .Exists}}<a href="#{{stepID $step.Plan .Key}}">{{.Key}}</a>{{else}}<span>{{.Key}}</span>{{end}}
+                <span class="direction"><span aria-hidden="true">→</span> <span class="sr-only">is a prerequisite for</span> this step</span>
+              </li>
+              {{end}}
+            </ul>
+            {{else}}<p class="independent"><span aria-hidden="true">↳</span> No prerequisites</p>{{end}}
+            {{if .OtherBlockers}}<div class="blockers"><strong>Other blockers</strong><ul>{{range .OtherBlockers}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+            <details class="step-notes" id="{{stepID .Plan .Key}}-notes" data-preserve-attr="open">
+              <summary>Completion criteria, worker &amp; delivery</summary>
+              <dl class="fields">
+                <div><dt>Completion criteria</dt><dd>{{.Done}}</dd></div>
+                <div><dt>Selected worker</dt><dd>{{if .Assignment}}{{with .Assignment}}<strong>{{.Actor}}</strong> · {{.Provider}}<br>Model: <code>{{.Model}}</code><br>Selected by {{.AssignedBy}} — {{.Reason}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if .Coder}}Not recorded for this claim{{else if eq .State "queued"}}No worker selected{{else}}Not recorded{{end}}</dd></div>
+                <div><dt>Actual claimant</dt><dd>{{if .Coder}}<strong>{{.Coder}}</strong> {{with .Provider}}· {{.}}{{end}}{{else if eq .Kind "manual"}}Not applicable{{else if eq .State "queued"}}Not claimed yet{{else}}Unknown · not recorded{{end}}</dd></div>
+                {{with .SHA}}<div><dt>Submitted commit</dt><dd><code>{{.}}</code></dd></div>{{end}}
+                {{with .PR}}<div><dt>Pull request</dt><dd>{{template "reference" .}}</dd></div>{{end}}
+              </dl>
+            </details>
+          </li>
+          {{end}}
+        </ul>
+        {{else}}<p class="empty">No steps recorded for this plan.</p>{{end}}
+      </article>
+      {{else}}<div class="panel empty"><strong>No plans yet</strong><p>New proposals will appear here automatically.</p></div>{{end}}
+    </section>
+    <div class="side">
+      <section class="panel sidebar" aria-labelledby="limits-heading">
+        <h2 id="limits-heading">Work limits</h2><p>Capacity settings for this ledger.</p>
+        <dl class="limit-list">
+          <div><dt>Active work slots</dt><dd>{{.Limits.Active}}</dd></div>
+          <div><dt>Branches per repository</dt><dd>{{.Limits.Branches}}</dd></div>
+          <div><dt>Human merge queue slots</dt><dd>{{.Limits.Human}}</dd></div>
+        </dl>
+        <h3>Assignment policy</h3><p class="policy">{{.Policy}}</p>
+      </section>
+      <section id="activity" class="panel sidebar" aria-labelledby="activity-heading">
+        <h2 id="activity-heading">Recent activity</h2><p>Latest ledger events · newest first.</p>
+        {{if .Activity}}<ol class="timeline">
+          {{range .Activity}}{{$event := .}}
+          <li id="event-{{.ID}}">
+            <time datetime="{{.Stamp}}">{{.When}}</time>
+            <div class="event-title">{{.Label}}</div>
+            <div class="event-meta">{{.Actor}} · <a href="#{{planID .Plan}}">Plan {{.Plan}}</a>{{with .Step}} / <a href="#{{stepID $event.Plan .}}">{{.}}</a>{{end}}</div>
+            {{if .EvidenceLines}}<details id="event-notes-{{.ID}}" data-preserve-attr="open"><summary>Event details</summary>{{range .EvidenceLines}}<p>{{template "reference" .}}</p>{{end}}</details>{{end}}
+          </li>
+          {{end}}
+        </ol>{{else}}<p class="empty">No activity recorded yet.</p>{{end}}
+      </section>
+    </div>
+  </div>
+</main>
+{{end}}
