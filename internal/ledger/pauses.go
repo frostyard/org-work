@@ -165,7 +165,7 @@ func checkPauseHistory(ctx context.Context, tx *sql.Tx, st Step, event int64) er
 	defer rows.Close()
 	bad := errors.New("step binding does not match managed history")
 	var previous int64
-	var paused bool
+	var paused, reviewOpen bool
 	var hold waitEvidence
 	var receipt string
 	current := Step{Repo: st.Repo, Kind: st.Kind, Recovery: st.Recovery, Assignment: a}
@@ -194,9 +194,14 @@ func checkPauseHistory(ctx context.Context, tx *sql.Tx, st Step, event int64) er
 				return bad
 			}
 			current.State, current.SHA, current.Hold = "review", &e.Evidence, nil
+		case blockedAction:
+			var block ReviewBlock
+			if !reviewOpen || json.Unmarshal([]byte(e.Evidence), &block) != nil || !block.matches(current, e.Actor, previous) {
+				return bad
+			}
 		case "coding", "reviewed":
 			var review []string
-			if current.State != "review" || json.Unmarshal([]byte(e.Evidence), &review) != nil || len(review) != 3 ||
+			if !reviewOpen || json.Unmarshal([]byte(e.Evidence), &review) != nil || len(review) != 3 ||
 				*current.SHA != review[1] || strings.EqualFold(e.Actor, a.Actor) || strings.EqualFold(review[0], a.Provider) ||
 				strings.TrimSpace(e.Actor) == "" || strings.TrimSpace(review[0]) == "" || strings.TrimSpace(review[2]) == "" {
 				return bad
@@ -250,6 +255,7 @@ func checkPauseHistory(ctx context.Context, tx *sql.Tx, st Step, event int64) er
 		default:
 			return bad
 		}
+		reviewOpen = current.State == "review" && (e.Action == "submitted" || e.Action == "unpaused")
 		previous = e.ID
 	}
 	if err := rows.Err(); err != nil {

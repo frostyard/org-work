@@ -72,7 +72,7 @@ func TestRoleCapabilitiesAndIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		s     *peer
 		names []string
-	}{{observer, nil}, {owner, []string{"propose"}}, {coder, []string{"claim", "submit_patch"}}, {rev, []string{"review"}}, {coord, []string{"due_work", "reconcile_step"}}} {
+	}{{observer, nil}, {owner, []string{"propose"}}, {coder, []string{"claim", "step_context", "submit_patch"}}, {rev, []string{"review", "review_blocked", "step_context"}}, {coord, []string{"due_work", "reconcile_step"}}} {
 		var got []string
 		for tool, err := range tc.s.session.Tools(t.Context(), nil) {
 			if err != nil {

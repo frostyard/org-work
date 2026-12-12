@@ -36,6 +36,22 @@ CREATE TABLE IF NOT EXISTS events (
   FOREIGN KEY(plan,step) REFERENCES steps(plan,key)
 );
 CREATE INDEX IF NOT EXISTS events_by_plan ON events(plan,id);
+CREATE INDEX IF NOT EXISTS events_by_step ON events(plan,step,id);
+
+-- A blocked review is evidence, not a new steps.state. A legacy reviewer
+-- writes the verdict state first and cannot distinguish two attempts on the
+-- same SHA. Only an attempt-aware writer can record the verdict first, in
+-- the same transaction. A changed head is still a normal submission.
+CREATE TRIGGER IF NOT EXISTS review_block_step BEFORE UPDATE OF state ON steps
+WHEN OLD.state='review' AND NEW.state!='review'
+ AND EXISTS (SELECT 1 FROM events WHERE plan=OLD.plan AND step=OLD.key
+             AND action='review-blocked' AND json_extract(evidence,'$.sha')=OLD.sha)
+ AND (SELECT action FROM events WHERE plan=OLD.plan AND step=OLD.key ORDER BY id DESC LIMIT 1) IS NOT NEW.state
+BEGIN SELECT RAISE(ABORT,'attempt-aware review required for blocked head'); END;
+CREATE TRIGGER IF NOT EXISTS review_block_event BEFORE INSERT ON events
+WHEN NEW.action IN ('reviewed','coding','review-blocked')
+ AND (SELECT action FROM events WHERE plan=NEW.plan AND step=NEW.step ORDER BY id DESC LIMIT 1)='review-blocked'
+BEGIN SELECT RAISE(ABORT,'review attempt already blocked'); END;
 
 -- Selection is separate from steps.coder/provider, which bind only at claim.
 CREATE TABLE IF NOT EXISTS assignments (

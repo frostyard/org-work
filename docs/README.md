@@ -45,6 +45,7 @@ here, not earlier development or deployment dates.
 - [0006 — Fix MCP identities at launch and persist implementer selection](adr/0006-fixed-worker-identities.md)
 - [0007 — Notify from outstanding work, not from event history](adr/0007-snapshot-handoffs.md)
 - [0008 — Retire stalled claims by explicit operator decision](adr/0008-operator-claim-recovery.md)
+- [0009 — Separate unavailable evidence from a review verdict](adr/0009-review-attempts.md)
 - [Org-wide decisions and applicable baseline](org-adrs.md)
 
 ## Plans

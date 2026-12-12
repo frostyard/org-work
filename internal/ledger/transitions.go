@@ -125,27 +125,6 @@ func (s *Store) submit(ctx context.Context, p int64, k, actor, provider, model, 
 	})
 }
 func stringList(items ...string) string { b, _ := json.Marshal(items); return string(b) }
-func (s *Store) Review(ctx context.Context, p int64, k, actor, provider, sha string, passed bool, notes string) error {
-	if strings.TrimSpace(actor) == "" || strings.TrimSpace(provider) == "" || strings.TrimSpace(notes) == "" {
-		return errors.New("reviewer, provider and notes required")
-	}
-	return s.stepTx(ctx, p, k, func(tx *sql.Tx, st Step) error {
-		if st.State != "review" || !equalValue(st.SHA, &sha) {
-			return errors.New("step is not awaiting review of that head")
-		}
-		if st.Coder == nil || st.Provider == nil || strings.EqualFold(*st.Coder, actor) || strings.EqualFold(*st.Provider, provider) {
-			return errors.New("review must use an independent actor and provider")
-		}
-		state := "coding"
-		if passed {
-			state = "reviewed"
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE steps SET state=? WHERE plan=? AND key=?`, state, p, k); err != nil {
-			return err
-		}
-		return audit(ctx, tx, p, &k, state, actor, stringList(provider, sha, notes))
-	})
-}
 func completeIfLast(ctx context.Context, tx *sql.Tx, p int64) error {
 	_, err := tx.ExecContext(ctx, `UPDATE plans SET state='completed' WHERE id=? AND state='approved' AND NOT EXISTS(SELECT 1 FROM steps WHERE plan=? AND state!='done')`, p, p)
 	return err

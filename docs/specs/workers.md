@@ -18,16 +18,28 @@ Only the orchestrator takes a roster, and it must have one. Every role exposes
 | --- | --- | --- |
 | `observer` | None | Board JSON only |
 | `owner` | `propose(title,evidence)` | Integer ID as JSON |
-| `orchestrator` | `assign_implementer(plan,key,implementer,reason[,replace])` | `Recorded` |
-| `coder` | `claim(plan,key)`, `submit_patch(plan,key,sha)` | Claim row JSON, `Recorded` respectively |
-| `reviewer` | `review(plan,key,sha,passed,notes)` | `Recorded` |
+| `orchestrator` | `step_context(plan,key)`, `assign_implementer(plan,key,implementer,reason[,replace])` | Context JSON, `Recorded` |
+| `coder` | `step_context(plan,key)`, `claim(plan,key)`, `submit_patch(plan,key,sha)` | Context JSON, claim row JSON, `Recorded` |
+| `reviewer` | `step_context(plan,key)`, `review(plan,key,sha,passed,notes[,attempt])`, `review_blocked(plan,key,sha,attempt,reason,missing,completed,requires)` | Context JSON, `Recorded` for either write |
 | `coordinator` | `due_work()`, `reconcile_step(plan,key)` | [Coordinator JSON](coordinator.md) |
 
-`plan` is a positive integer; `passed` and optional `replace` are booleans;
+`plan` and `attempt` are positive integers; `passed` and optional `replace` are booleans;
 other arguments are strings. Targets and heads use the [tracker formats](tracker.md).
 Invalid calls, including added identity parameters, must fail. A claim row
 has the step's stored fields with `deps` as JSON **text** and no `assignment`,
 `integration` or `blockers`. A board step instead has an array for `deps`.
+
+## Scoped reads and review attempts
+
+`step_context` reads one ledger snapshot. A missing target is an error. It returns:
+
+- `plan`, `step` and `limits`: the corresponding full board rows, including projected holds, pauses and ordered blockers. `approved` requires current approved state and an operator approval matching the pinned revision. `assignments_required` is the current claim policy.
+- `dependencies`: direct `{key,repo,state,sha,pr}` rows in manifest order. `capacity` gives **used** `active` and `human` counts globally and `branches` in the step's repo. `reservations` contains `{plan,key,state,actor}` for queued selections, coding claims and CI rework, excluding paused and held work. Orchestrators see all these rows; workers see only their own actor. A queued reservation is not an active slot. Selection and claim always recheck their own gates.
+- `latest_event`, `latest_action`, `latest_actor`: latest **step** event ID, action and actor (`0,"",""` if none). `attempt` is that positive ID only for an open review (`submitted` or `unpaused` in `review`); otherwise it is `null`. A current block also includes `review_blocked` with the [decoded evidence](tracker.md#review-receipts). `latest_actor` is then the reviewer. No history or unrelated briefs are included.
+
+Capture the exact plan, key, head and attempt **before** review. Use that same tuple for one supported verdict or one report of missing evidence. Never substitute a later attempt to get a write accepted. `review_blocked` requires four nonblank strings: what failed, what proof is missing, what actually ran (say `none` if nothing did), and what must change. Do not supply a verdict or identity. Only the fixed reviewer endpoint may report either outcome, and both actor and provider must be independent. Endpoint authorization is configured at launch; reviewer dispatch and job identity are host responsibilities, not an extra ledger assignment.
+
+Old `review` requests without `attempt` bind to the current opening under lock for compatibility and still reject a duplicate wake. Idempotent acknowledgement of an identical retry requires the explicit opening ID. **After a block on that step and SHA, supply the explicit new attempt.** Legacy requests cannot detect other same-SHA pause cycles; upgrade dispatchers and clients together. A null, zero, stale or conflicting supplied attempt is not a legacy request. Reconcile an uncertain response against the ledger; acknowledgement alone is not permission to continue.
 
 ## Assignment rules
 
